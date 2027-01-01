@@ -85,6 +85,19 @@ hy archivo.txt
 ```
 ----------------------------------------------------------------------
 
+## Tests
+
+``` bash
+cargo test
+```
+
+Incluye tests unitarios (sin terminal) y, en sistemas Unix (Linux/macOS), tests
+end-to-end (`tests/pty_e2e.rs`) que ejecutan el binario `hy` real dentro de un
+pseudo-terminal (PTY) para verificar edición, guardado, prompts, picker y
+restauración de la terminal al salir.
+
+----------------------------------------------------------------------
+
 ## 📜 Licencia
 
 MIT

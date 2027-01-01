@@ -5,8 +5,9 @@ Single Rust terminal editor crate (`hyperion_text_editor`, edition 2024). The ac
 ## Commands
 
 - Build: `cargo build` / `cargo build --release`
-- Test: `cargo test` (46 inline unit tests, no TTY required)
-- Single test: `cargo test editor::tests::insert_tab_adds_spaces_and_moves_cursor`
+- Test: `cargo test` (inline unit tests without a TTY, plus Unix-only E2E tests in `tests/pty_e2e.rs` that run `CARGO_BIN_EXE_hy` inside `libc::openpty`)
+- Single test: `cargo test editor::tests::insert_tab_adds_spaces_and_moves_cursor` or `cargo test --test pty_e2e`
+- E2E PTY tests (`#![cfg(unix)]`, `libc` Unix dev-dependency only): isolate cwd/`HOME`/`HYPERION_CONFIG` in a unique temp dir; `PtySession` sends bytes, waits with `wait_for` (ANSI-stripped output after a byte mark) instead of fixed sleeps, and `Drop` kills/reaps `hy` and deletes the temp dir. Beware `strip_ansi` inserts a space per CSI sequence, and `render_message` truncates to 80 columns — don't assert long strings across styled spans or full absolute paths.
 - No rustfmt/clippy config and no test CI workflow; `.github/workflows/release.yml` only cross-builds and uploads `hy-<target>.(tar.gz|zip)` on tags `v*` / GitHub releases.
 - `cargo test` and `cargo build` must pass with no warnings (per `CONTRIBUTING.md`).
 
