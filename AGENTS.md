@@ -19,10 +19,10 @@ Single Rust terminal editor crate (`hyperion_text_editor`, edition 2024). The ac
 - `src/main.rs`: event loop, global key dispatch, file-picker loop, panic hook, tests for key dispatch. All modules are declared here (binary crate, no `lib.rs`), so unit tests live in inline `#[cfg(test)] mod tests`.
 - `src/editor.rs`: per-tab `Editor` state (cursor, viewport, undo/redo, selection, clipboard, dirty flag, search state). Most editing operations live here.
 - `src/buffer.rs`: `TextBuffer` backed by `ropey::Rope`.
-- `src/tabs.rs`: `Tabs` collection; each tab owns its own `Editor`, dirty state, and config.
+- `src/tabs.rs`: `Tabs` collection; each tab owns its own `Editor` (cursor, buffer, dirty state, undo), while `Tabs` holds the shared `AppConfig`.
 - `src/terminal.rs`: raw-mode init/cleanup, keybinding predicates (`keys::*`), user-visible message strings (`messages::*`), event reading, prompt input.
 - `src/ui.rs`, `src/syntax.rs`, `src/search.rs`, `src/picker.rs`: rendering, line tokenizer/extension detection, search, fuzzy file picker.
-- `src/config.rs`: TOML config discovery (`HYPERION_CONFIG`, `./.hyperion.toml`, `./hyperion.toml`, XDG, `~/.config/hyperion/config.toml`) and parsers. `Editor::new` reloads config from disk and reads real cwd/home/env; avoid leaving a `.hyperion.toml` or `HYPERION_CONFIG` around when running tests.
+- `src/config.rs`: TOML config discovery (`HYPERION_CONFIG`, `./.hyperion.toml`, `./hyperion.toml`, XDG, `~/.config/hyperion/config.toml`) and `AppConfig` (loaded once via `AppConfig::load()`). `Tabs` loads `AppConfig` once and shares it with every `Editor` via `Editor::with_config` (new tabs don't hit disk). `Editor::new` (test-only) / `Tabs::new` read real cwd/home/env; use `with_config` + `AppConfig::from_toml_str` in tests that shouldn't touch disk or ambient config.
 
 ## Conventions and gotchas
 

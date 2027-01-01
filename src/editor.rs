@@ -11,10 +11,7 @@ use ropey::Rope;
 
 use crate::{
     buffer::TextBuffer,
-    config::{
-        load_editor_config, load_language_config, load_syntax_theme, load_ui_theme, LanguageConfig,
-        SyntaxTheme, UiTheme,
-    },
+    config::{AppConfig, LanguageConfig, SyntaxTheme, UiTheme},
     search::SearchState,
     terminal::messages,
     ui,
@@ -66,7 +63,13 @@ struct EditGroup {
 
 impl Editor {
     const MAX_UNDO_HISTORY: usize = 200;
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::with_config(&AppConfig::load())
+    }
+
+    /// Crea un editor usando una configuración ya cargada (no lee disco).
+    pub fn with_config(config: &AppConfig) -> Self {
         let window_sizes = terminal::size().unwrap_or((80, 24));
 
         Editor {
@@ -80,11 +83,11 @@ impl Editor {
             offset_col: 0,
             search: SearchState::new(),
             clipboard: String::new(),
-            syntax_theme: load_syntax_theme(),
-            ui_theme: load_ui_theme(),
-            tab_size: load_editor_config().tab_size,
-            language_config: load_language_config(),
-            show_line_numbers: load_editor_config().show_line_numbers,
+            syntax_theme: config.syntax_theme,
+            ui_theme: config.ui_theme,
+            tab_size: config.editor.tab_size,
+            language_config: config.languages.clone(),
+            show_line_numbers: config.editor.show_line_numbers,
             replacement: String::new(),
             selection_anchor: None,
             undo_stack: VecDeque::new(),
@@ -93,6 +96,16 @@ impl Editor {
             dirty: false,
             pending_quit: false,
         }
+    }
+
+    #[cfg(test)]
+    pub fn tab_size(&self) -> usize {
+        self.tab_size
+    }
+
+    #[cfg(test)]
+    pub fn show_line_numbers(&self) -> bool {
+        self.show_line_numbers
     }
     pub fn width(&self) -> usize {
         self.window_sizes.0 as usize
@@ -884,13 +897,15 @@ impl Editor {
                     visible_cols,
                     tab_size: self.tab_size,
                 },
-                &self.search,
+                ui::LineHighlights {
+                    search: &self.search,
+                    selection,
+                    selection_bg: self.ui_theme.selection_bg,
+                },
                 ui::SyntaxRenderConfig {
                     language,
                     syntax_theme: &self.syntax_theme,
                 },
-                selection,
-                self.ui_theme.selection_bg,
             );
         }
 
@@ -901,13 +916,17 @@ impl Editor {
             &mut out,
             status_row,
             width,
-            self.filename.as_deref(),
-            self.cursor_y + 1,
-            self.buffer.line_count(),
-            self.cursor_x + 1,
-            self.is_dirty(),
-            self.ui_theme.status_bar_bg,
-            self.ui_theme.status_bar_fg,
+            ui::StatusBarInfo {
+                filename: self.filename.as_deref(),
+                cursor_line: self.cursor_y + 1,
+                total_lines: self.buffer.line_count(),
+                cursor_col: self.cursor_x + 1,
+                dirty: self.is_dirty(),
+            },
+            ui::StatusBarStyle {
+                bg: self.ui_theme.status_bar_bg,
+                fg: self.ui_theme.status_bar_fg,
+            },
         );
 
         ui::render_message(
@@ -938,7 +957,7 @@ fn order_positions(a: (usize, usize), b: (usize, usize)) -> ((usize, usize), (us
 
 #[cfg(test)]
 mod tests {
-    use super::Editor;
+    use super::{AppConfig, Editor};
 
     #[test]
     fn insert_tab_adds_spaces_and_moves_cursor() {
@@ -1242,5 +1261,26 @@ mod tests {
             "\tfoo!\n\tbar\n"
         );
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn with_config_applies_injected_settings_without_disk() {
+        let config = AppConfig {
+            editor: crate::config::EditorConfig {
+                tab_size: 2,
+                show_line_numbers: false,
+            },
+            ..AppConfig::default()
+        };
+
+        let mut editor = Editor::with_config(&config);
+
+        assert_eq!(editor.tab_size(), 2);
+        assert!(!editor.show_line_numbers());
+        assert_eq!(editor.syntax_theme, config.syntax_theme);
+        assert_eq!(editor.ui_theme, config.ui_theme);
+
+        editor.insert_tab();
+        assert_eq!(editor.line_content(0), "  ");
     }
 }

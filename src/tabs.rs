@@ -1,15 +1,24 @@
+use crate::config::AppConfig;
 use crate::editor::Editor;
 
 pub struct Tabs {
     editors: Vec<Editor>,
     active: usize,
+    config: AppConfig,
 }
 
 impl Tabs {
     pub fn new() -> Self {
+        Self::with_config(AppConfig::load())
+    }
+
+    /// Crea la colección con una configuración ya cargada; las pestañas nuevas
+    /// reutilizan esa misma instancia sin volver a leer el archivo TOML.
+    pub fn with_config(config: AppConfig) -> Self {
         Tabs {
-            editors: vec![Editor::new()],
+            editors: vec![Editor::with_config(&config)],
             active: 0,
+            config,
         }
     }
 
@@ -22,7 +31,7 @@ impl Tabs {
     }
 
     pub fn new_tab(&mut self) {
-        self.editors.push(Editor::new());
+        self.editors.push(Editor::with_config(&self.config));
         self.active = self.editors.len() - 1;
     }
 
@@ -61,5 +70,36 @@ impl Tabs {
                 )
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_tabs_reuse_injected_config_instead_of_reloading() {
+        let config = AppConfig {
+            editor: crate::config::EditorConfig {
+                tab_size: 8,
+                show_line_numbers: false,
+            },
+            ..AppConfig::default()
+        };
+        let mut tabs = Tabs::with_config(config);
+
+        assert_eq!(tabs.current().tab_size(), 8);
+        assert!(!tabs.current().show_line_numbers());
+
+        tabs.new_tab();
+        tabs.new_tab();
+
+        assert_eq!(tabs.labels().len(), 3);
+        assert_eq!(tabs.current().tab_size(), 8);
+        assert!(!tabs.current().show_line_numbers());
+
+        tabs.previous_tab();
+        assert_eq!(tabs.current().tab_size(), 8);
+        assert!(!tabs.current().show_line_numbers());
     }
 }

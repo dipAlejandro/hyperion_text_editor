@@ -88,16 +88,26 @@ pub fn char_col_for_visual(line: &str, visual_target: usize, tab_size: usize) ->
     line.chars().count()
 }
 
+/// Resaltados superpuestos a la línea: selección y coincidencias de búsqueda.
+pub struct LineHighlights<'a> {
+    pub search: &'a SearchState,
+    pub selection: Option<((usize, usize), (usize, usize))>,
+    pub selection_bg: Color,
+}
+
 pub fn render_line_content<W: Write>(
     stdout: &mut W,
     line: &str,
     line_idx: usize,
     viewport: LineViewport,
-    search: &SearchState,
+    highlights: LineHighlights<'_>,
     syntax: SyntaxRenderConfig<'_>,
-    selection: Option<((usize, usize), (usize, usize))>,
-    selection_bg: Color,
 ) {
+    let LineHighlights {
+        search,
+        selection,
+        selection_bg,
+    } = highlights;
     let tokens = tokenize_line(line, syntax.language);
 
     // Expandir a celdas visuales conservando el índice de carácter para tokens,
@@ -203,18 +213,36 @@ pub fn language_from_filename(
 ) -> SyntaxLanguage {
     detect_language(filename, languages)
 }
+/// Datos que muestra la barra de estado (línea y columna ya en base 1).
+pub struct StatusBarInfo<'a> {
+    pub filename: Option<&'a str>,
+    pub cursor_line: usize,
+    pub total_lines: usize,
+    pub cursor_col: usize,
+    pub dirty: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct StatusBarStyle {
+    pub bg: Color,
+    pub fg: Color,
+}
+
 pub fn render_status_bar<W: Write>(
     stdout: &mut W,
     row: u16,
     width: usize,
-    filename: Option<&str>,
-    cursor_line: usize,
-    total_lines: usize,
-    cursor_col: usize,
-    dirty: bool,
-    bg: Color,
-    fg: Color,
+    info: StatusBarInfo<'_>,
+    style: StatusBarStyle,
 ) {
+    let StatusBarInfo {
+        filename,
+        cursor_line,
+        total_lines,
+        cursor_col,
+        dirty,
+    } = info;
+    let StatusBarStyle { bg, fg } = style;
     let file_info = filename.unwrap_or("[Sin nombre]");
     let dirty_marker = if dirty { " *" } else { "" };
     let status_text = format!(
@@ -449,13 +477,15 @@ mod tests {
                 visible_cols,
                 tab_size,
             },
-            &SearchState::new(),
+            LineHighlights {
+                search: &SearchState::new(),
+                selection: None,
+                selection_bg: Color::DarkBlue,
+            },
             SyntaxRenderConfig {
                 language: SyntaxLanguage::PlainText,
                 syntax_theme: &theme,
             },
-            None,
-            Color::DarkBlue,
         );
         strip_ansi(&out)
     }
@@ -487,5 +517,30 @@ mod tests {
         assert_eq!(render_plain("a\tb", 1, 2, 4), "  ");
         assert_eq!(render_plain("a\tb", 3, 2, 4), " b");
         assert_eq!(render_plain("a\tb", 4, 2, 4), "b");
+    }
+
+    #[test]
+    fn render_status_bar_formats_info_with_colors() {
+        let mut out = Vec::new();
+        render_status_bar(
+            &mut out,
+            5,
+            30,
+            StatusBarInfo {
+                filename: Some("main.rs"),
+                cursor_line: 2,
+                total_lines: 10,
+                cursor_col: 3,
+                dirty: true,
+            },
+            StatusBarStyle {
+                bg: Color::Black,
+                fg: Color::White,
+            },
+        );
+
+        let plain = strip_ansi(&out);
+        assert!(plain.contains("main.rs * | Linea 2/10, Col 3"));
+        assert_eq!(plain.chars().count(), 30);
     }
 }
