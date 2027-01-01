@@ -1,6 +1,6 @@
 [package]
 name = "hyperion_text_editor"
-version = "0.1.0"
+version = "1.0.1"
 edition = "2024"
 authors = ["Alejandro Dip <dip.alejandro.damian@gmail.com>"]
 description = "Editor de texto minimalista para terminal"

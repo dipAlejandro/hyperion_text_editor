@@ -83,6 +83,9 @@ cargo build --release
 ``` bash
 hy archivo.txt
 ```
+
+Sin argumentos (`hy`), abre el editor con un buffer nuevo sin nombre.
+
 ----------------------------------------------------------------------
 
 ## Tests
@@ -95,14 +98,6 @@ Incluye tests unitarios (sin terminal) y, en sistemas Unix (Linux/macOS), tests
 end-to-end (`tests/pty_e2e.rs`) que ejecutan el binario `hy` real dentro de un
 pseudo-terminal (PTY) para verificar edición, guardado, prompts, picker y
 restauración de la terminal al salir.
-
-----------------------------------------------------------------------
-
-## 📜 Licencia
-
-MIT
-
-Sin argumentos, abre el editor con un buffer nuevo sin nombre.
 
 ------------------------------------------------------------------------
 
@@ -123,7 +118,7 @@ Sin argumentos, abre el editor con un buffer nuevo sin nombre.
 - `Ctrl+N` - Siguiente resultado
 - `Ctrl+P` - Resultado anterior
 - `Ctrl+R` - Reemplazar coincidencia actual (pide el texto de reemplazo la primera vez)
-- `Ctrl+Shift+R` - Reemplazar todas las coincidencias
+- `Ctrl+Alt+R` - Reemplazar todas las coincidencias (`Ctrl+Shift+R` también funciona en terminales que lo reportan)
 - `Ctrl+G` - Ir a línea
 
 En cualquier prompt (guardar como, buscar, reemplazar, ir a línea) `Esc` o `Ctrl+C`
@@ -131,11 +126,16 @@ cancela la operación sin aplicar cambios ni usar el texto ingresado parcialment
 
 ### Edición
 - `Ctrl+Z` - Deshacer
-- `Ctrl+Y` / `Ctrl+Shift+Z` - Rehacer
+- `Ctrl+Y` - Rehacer (`Ctrl+Shift+Z` también funciona en terminales que lo reportan)
 - `Ctrl+A` - Seleccionar todo
 - `Ctrl+X` - Cortar selección
 - `Ctrl+C` - Copiar selección
-- `Ctrl+Shift+C` - Copiar línea completa
+- `Ctrl+Alt+C` - Copiar línea completa (`Ctrl+Shift+C` también funciona en terminales que lo reportan)
+
+> Nota sobre Linux/macOS: en muchas terminales estándar `Ctrl+Shift+letra` envía
+> exactamente los mismos bytes que `Ctrl+letra`, por lo que la terminal no permite
+> distinguirlos. Por eso las acciones anteriores ofrecen atajos con `Ctrl+Alt` (y
+> `Ctrl+Y` para rehacer) que funcionan en cualquier terminal.
 - `Ctrl+V` - Pegar
 - `Tab` - Insertar espacios (cantidad configurable, ver `tab_size`)
 - Los `\t` ya presentes en un archivo se muestran con tabulaciones de `tab_size` celdas y se conservan sin cambios al guardar
@@ -156,7 +156,7 @@ cancela la operación sin aplicar cambios ni usar el texto ingresado parcialment
 
 Al presionar `Ctrl+O` se abre un explorador de directorios con búsqueda difusa (fuzzy):
 
-- Muestra el contenido del directorio actual (dotfiles ocultos), con `..` como primera entrada para subir al padre.
+- Muestra el contenido del directorio actual (incluidos los dotfiles como `.gitignore`), con `..` como primera entrada para subir al padre.
 - Escribí para filtrar por nombre; los caracteres coincidentes se resaltan.
 - `↑` / `↓` - Mover la selección
 - `Enter` - Entrar al directorio seleccionado, o abrir el archivo seleccionado
@@ -263,12 +263,12 @@ keyword = "569CD6"   # también válido
 
 ------------------------------------------------------------------------
 
-## 📜 Licencia
-
-MIT
-
-------------------------------------------------------------------------
-
 ## 🐛 Contribuir
 
 ¿Encontraste un bug o querés proponer un cambio? Mirá la guía en [CONTRIBUTING.md](./CONTRIBUTING.md).
+
+------------------------------------------------------------------------
+
+## 📜 Licencia
+
+MIT
