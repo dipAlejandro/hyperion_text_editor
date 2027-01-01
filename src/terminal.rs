@@ -5,7 +5,7 @@ use crossterm::{
     cursor,
     event::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyCode, KeyEventKind,
+        Event, KeyCode, KeyEventKind, KeyModifiers,
     },
     terminal::{self, ClearType},
     ExecutableCommand, QueueableCommand,
@@ -118,6 +118,8 @@ pub mod messages {
     pub const SAVE_CANCELLED: &str = "Guardado cancelado";
     pub const OPEN_CANCELLED: &str = "Apertura cancelada";
     pub const SEARCH_CANCELLED: &str = "Búsqueda cancelada";
+    pub const REPLACE_CANCELLED: &str = "Reemplazo cancelado";
+    pub const GOTO_CANCELLED: &str = "Ir a línea cancelado";
     pub const NO_ACTIVE_SEARCH: &str = "No hay búsqueda activa";
     pub const INVALID_FORMAT: &str = "Formato inválido. Use: linea,columna";
     pub const INVALID_NUMBERS: &str = "Ingrese números válidos";
@@ -156,53 +158,90 @@ pub fn read_event() -> io::Result<Event> {
     }
 }
 
-/// Solicita entrada del usuario con un prompt
+/// Solicita entrada del usuario con un prompt.
 ///
-/// # Argumentos
-/// * `stdout` - Terminal en modo raw donde escribir
-/// * `prompt` - Mensaje a mostrar al usuario
-///
-/// # Retorna
-/// El texto ingresado por el usuario
-pub fn request_input<W: Write>(stdout: &mut W, prompt: &str) -> String {
-    let mut user_input = String::new();
+/// Devuelve `Some(texto)` al presionar `Enter` y `None` si se cancela con `Esc`,
+/// `Ctrl+C` o si falla la lectura de eventos (nunca devuelve input parcial al cancelar).
+pub fn request_input<W: Write>(stdout: &mut W, prompt: &str) -> Option<String> {
+    request_input_with(stdout, prompt, read_event)
+}
 
-    // Obtener la altura de la terminal
-    let (_, height) = terminal::size().unwrap_or((80, 24));
-
+fn clear_prompt_line<W: Write>(stdout: &mut W, row: u16, content: &str) {
     stdout
-        .queue(cursor::MoveTo(0, height - 1))
+        .queue(cursor::MoveTo(0, row))
         .unwrap()
         .queue(terminal::Clear(ClearType::CurrentLine))
         .unwrap();
-    write!(stdout, "{}", prompt).unwrap();
+    write!(stdout, "{}", content).unwrap();
     stdout.flush().unwrap();
+}
 
-    while let Ok(event) = read_event() {
-        if let Event::Key(key) = event {
-            match key.code {
-                KeyCode::Enter => break,
-                KeyCode::Char(c) => {
-                    user_input.push(c);
-                    write!(stdout, "{}", c).unwrap();
-                    stdout.flush().unwrap();
-                }
+/// Igual que `request_input`, pero recibe la fuente de eventos para poder testearla sin TTY.
+fn request_input_with<W: Write, F>(stdout: &mut W, prompt: &str, mut next_event: F) -> Option<String>
+where
+    F: FnMut() -> io::Result<Event>,
+{
+    let mut user_input = String::new();
+    let (_, height) = terminal::size().unwrap_or((80, 24));
+    let prompt_row = height.saturating_sub(1);
 
-                KeyCode::Backspace => {
-                    if !user_input.is_empty() {
-                        user_input.pop();
-                        stdout.queue(cursor::MoveLeft(1)).unwrap();
-                        write!(stdout, " ").unwrap();
-                        stdout.queue(cursor::MoveLeft(1)).unwrap();
-                        stdout.flush().unwrap();
-                    }
-                }
-                _ => {}
+    clear_prompt_line(stdout, prompt_row, prompt);
+
+    loop {
+        let Ok(event) = next_event() else {
+            clear_prompt_line(stdout, prompt_row, "");
+            return None;
+        };
+
+        let Event::Key(key) = event else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+
+        match key.code {
+            KeyCode::Enter => {
+                clear_prompt_line(stdout, prompt_row, "");
+                return Some(user_input);
             }
+            KeyCode::Esc => {
+                clear_prompt_line(stdout, prompt_row, "");
+                return None;
+            }
+            KeyCode::Char('c')
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                clear_prompt_line(stdout, prompt_row, "");
+                return None;
+            }
+            KeyCode::Char(c) => {
+                let ctrl_without_alt = key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT);
+                if ctrl_without_alt || key.modifiers.contains(KeyModifiers::SUPER) || c.is_control()
+                {
+                    continue;
+                }
+                user_input.push(c);
+                clear_prompt_line(
+                    stdout,
+                    prompt_row,
+                    &format!("{}{}", prompt, user_input),
+                );
+            }
+            KeyCode::Backspace if !user_input.is_empty() => {
+                user_input.pop();
+                // Redibujar la línea completa maneja bien caracteres de ancho variable (UTF-8).
+                clear_prompt_line(
+                    stdout,
+                    prompt_row,
+                    &format!("{}{}", prompt, user_input),
+                );
+            }
+            _ => {}
         }
     }
-
-    user_input
 }
 
 /// Limpiar pantalla y resetear cursor
@@ -213,4 +252,101 @@ pub fn clear_screen<W: Write>(stdout: &mut W) {
         .queue(cursor::MoveTo(0, 0))
         .unwrap();
     stdout.flush().unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    fn run_with_events(events: Vec<Event>) -> Option<String> {
+        let mut queue: VecDeque<io::Result<Event>> =
+            events.into_iter().map(Ok).collect();
+        let mut out = Vec::new();
+        request_input_with(&mut out, "Prompt: ", move || {
+            queue.pop_front().unwrap_or(Ok(Event::Key(
+                crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            )))
+        })
+    }
+
+    fn key(code: KeyCode) -> Event {
+        Event::Key(crossterm::event::KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn esc_cancels_without_returning_partial_input() {
+        let result = run_with_events(vec![
+            key(KeyCode::Char('h')),
+            key(KeyCode::Char('o')),
+            key(KeyCode::Esc),
+        ]);
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn ctrl_c_cancels_prompt() {
+        let result = run_with_events(vec![
+            key(KeyCode::Char('x')),
+            Event::Key(crossterm::event::KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL,
+            )),
+        ]);
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn enter_returns_typed_input() {
+        let result = run_with_events(vec![
+            key(KeyCode::Char('a')),
+            key(KeyCode::Char('é')),
+            key(KeyCode::Enter),
+        ]);
+        assert_eq!(result, Some("aé".to_string()));
+    }
+
+    #[test]
+    fn backspace_removes_whole_multibyte_char() {
+        let result = run_with_events(vec![
+            key(KeyCode::Char('á')),
+            key(KeyCode::Char('ñ')),
+            key(KeyCode::Backspace),
+            key(KeyCode::Enter),
+        ]);
+        assert_eq!(result, Some("á".to_string()));
+    }
+
+    #[test]
+    fn ctrl_modified_letters_and_altgr_are_distinguished() {
+        let altgr_e = Event::Key(crossterm::event::KeyEvent::new(
+            KeyCode::Char('€'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        ));
+        let result = run_with_events(vec![
+            Event::Key(crossterm::event::KeyEvent::new(
+                KeyCode::Char('s'),
+                KeyModifiers::CONTROL,
+            )),
+            key(KeyCode::Char('a')),
+            altgr_e,
+            key(KeyCode::Enter),
+        ]);
+        assert_eq!(result, Some("a€".to_string()));
+    }
+
+    #[test]
+    fn read_error_cancels_instead_of_returning_partial_input() {
+        let mut calls = 0;
+        let mut out = Vec::new();
+        let result = request_input_with(&mut out, "Prompt: ", move || {
+            calls += 1;
+            if calls == 1 {
+                Ok(key(KeyCode::Char('z')))
+            } else {
+                Err(io::Error::new(io::ErrorKind::Interrupted, "fin de eventos"))
+            }
+        });
+        assert_eq!(result, None);
+    }
 }
