@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Single Rust terminal editor crate (`hyperion_text_editor`, edition 2024). The actual binary is named **`hy`** (`[[bin]]` in `Cargo.toml`); README/release asset names saying `hyperion` are stale.
+Single Rust terminal editor crate (`hyperion_text_editor`, edition 2024). The actual binary is named **`hy`** (`[[bin]]` in `Cargo.toml`) and release assets are named `hy-<target>.(tar.gz|zip)`. Keep `version` in `Cargo.toml` in sync with release tags (`hy --version` reports the `Cargo.toml` version).
 
 ## Commands
 
@@ -33,3 +33,4 @@ Single Rust terminal editor crate (`hyperion_text_editor`, edition 2024). The ac
 - Unit tests for file/config behavior create unique temp dirs via a timestamp under `std::env::temp_dir()`; follow that pattern instead of fixed paths.
 - Columns: `cursor_x`, search matches, selection, and tokens are **char indices**; `offset_col`, `LineViewport.start_col`, and screen X are **visual columns** (`\t` expands to `tab_size` tab stops). Convert with `ui::visual_col_for_char` / `ui::char_col_for_visual` and never emit raw `\t` when rendering; keep `\t` intact in the buffer so files (e.g. Makefiles) save unchanged.
 - Prompts: `request_input` returns `Option<String>` (`None` on Esc/Ctrl+C/read error) and must stay testable via `request_input_with`. Cancellation handling lives in pure `apply_prompt_result` (`src/main.rs`), which must not apply partial input.
+- Legacy terminals cannot distinguish `Ctrl+Shift+<letter>` from `Ctrl+<letter>` (both send byte `0x01..=0x1A`; `hy` does not enable Kitty keyboard protocol). Universal bindings are `Ctrl+Y` (redo), `Ctrl+Alt+R` (`\x1b\x12`, replace all) and `Ctrl+Alt+C` (`\x1b\x03`, copy line); `Ctrl+Shift+*` are also accepted when reported. Keep `!ALT` in `is_replace_current`/`is_copy_selection` so `Ctrl+Alt` variants never fall through to the plain `Ctrl` actions.

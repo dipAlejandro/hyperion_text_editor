@@ -35,12 +35,17 @@ pub mod keys {
         matches!(key.code, KeyCode::Char('r'))
             && key.modifiers.contains(KeyModifiers::CONTROL)
             && !key.modifiers.contains(KeyModifiers::SHIFT)
+            && !key.modifiers.contains(KeyModifiers::ALT)
     }
 
+    // En terminales sin protocolo Kitty, Ctrl+Shift+R llega igual que Ctrl+R (\x12).
+    // Ctrl+Alt+R llega como ESC + \x12 (\x1b\x12) y crossterm lo decodifica con ALT,
+    // por eso aceptamos SHIFT (cuando la terminal lo reporta) o ALT como alternativa.
     pub fn is_replace_all(key: &KeyEvent) -> bool {
         matches!(key.code, KeyCode::Char('r') | KeyCode::Char('R'))
             && key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.modifiers.contains(KeyModifiers::SHIFT)
+            && (key.modifiers.contains(KeyModifiers::SHIFT)
+                || key.modifiers.contains(KeyModifiers::ALT))
     }
 
     pub fn is_next_match(key: &KeyEvent) -> bool {
@@ -63,12 +68,16 @@ pub mod keys {
         matches!(key.code, KeyCode::Char('c'))
             && key.modifiers.contains(KeyModifiers::CONTROL)
             && !key.modifiers.contains(KeyModifiers::SHIFT)
+            && !key.modifiers.contains(KeyModifiers::ALT)
     }
 
+    // Igual que is_replace_all: Ctrl+Shift+C llega como \x03 (sin SHIFT) en terminales
+    // legacy, así que Ctrl+Alt+C (\x1b\x03) es la alternativa que funciona en todas.
     pub fn is_copy_line(key: &KeyEvent) -> bool {
         matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
             && key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.modifiers.contains(KeyModifiers::SHIFT)
+            && (key.modifiers.contains(KeyModifiers::SHIFT)
+                || key.modifiers.contains(KeyModifiers::ALT))
     }
 
     pub fn is_paste(key: &KeyEvent) -> bool {
@@ -257,6 +266,7 @@ pub fn clear_screen<W: Write>(stdout: &mut W) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::KeyEvent;
     use std::collections::VecDeque;
 
     fn run_with_events(events: Vec<Event>) -> Option<String> {
@@ -348,5 +358,46 @@ mod tests {
             }
         });
         assert_eq!(result, None);
+    }
+
+    fn key_with_mods(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn ctrl_alt_shortcuts_do_not_trigger_plain_ctrl_actions() {
+        const ALT: KeyModifiers = KeyModifiers::ALT;
+        const CONTROL: KeyModifiers = KeyModifiers::CONTROL;
+        const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
+
+        // Ctrl+R sigue siendo reemplazo actual; Ctrl+Alt+R es reemplazo todo.
+        assert!(keys::is_replace_current(&key_with_mods(
+            KeyCode::Char('r'),
+            CONTROL
+        )));
+        let ctrl_alt_r = key_with_mods(KeyCode::Char('r'), CONTROL | ALT);
+        assert!(!keys::is_replace_current(&ctrl_alt_r));
+        assert!(keys::is_replace_all(&ctrl_alt_r));
+
+        // Ctrl+Shift+R sigue funcionando en terminales que reportan SHIFT.
+        let ctrl_shift_r = key_with_mods(KeyCode::Char('r'), CONTROL | SHIFT);
+        assert!(!keys::is_replace_current(&ctrl_shift_r));
+        assert!(keys::is_replace_all(&ctrl_shift_r));
+
+        // Ctrl+C sigue siendo copiar selección; Ctrl+Alt+C y Ctrl+Shift+C copian línea.
+        assert!(keys::is_copy_selection(&key_with_mods(
+            KeyCode::Char('c'),
+            CONTROL
+        )));
+        let ctrl_alt_c = key_with_mods(KeyCode::Char('c'), CONTROL | ALT);
+        assert!(!keys::is_copy_selection(&ctrl_alt_c));
+        assert!(keys::is_copy_line(&ctrl_alt_c));
+
+        let ctrl_shift_c = key_with_mods(KeyCode::Char('c'), CONTROL | SHIFT);
+        assert!(!keys::is_copy_selection(&ctrl_shift_c));
+        assert!(keys::is_copy_line(&ctrl_shift_c));
+
+        // Ctrl+Y es redo sin depender de SHIFT.
+        assert!(keys::is_redo(&key_with_mods(KeyCode::Char('y'), CONTROL)));
     }
 }

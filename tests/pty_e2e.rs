@@ -19,7 +19,12 @@ const CTRL_Q: &[u8] = b"\x11";
 const CTRL_S: &[u8] = b"\x13";
 const CTRL_O: &[u8] = b"\x0f";
 const CTRL_F: &[u8] = b"\x06";
+const CTRL_Z: &[u8] = b"\x1a";
+const CTRL_Y: &[u8] = b"\x19";
 const ENTER: &[u8] = b"\r";
+// En terminales legacy Ctrl+Alt+R llega como ESC + Ctrl+R y Ctrl+Alt+C como ESC + Ctrl+C.
+const CTRL_ALT_R: &[u8] = b"\x1b\x12";
+const CTRL_ALT_C: &[u8] = b"\x1b\x03";
 
 struct PtySession {
     child: Option<Child>,
@@ -426,4 +431,93 @@ fn file_picker_lists_dotfiles_filters_and_opens_file() {
     session.wait_for(m_enter, "cargado corr");
 
     session.quit_cleanly();
+}
+
+#[test]
+fn ctrl_alt_r_replaces_all_occurrences_via_legacy_terminal_bytes() {
+    let dir = unique_temp_dir("replace_all_alt");
+    let mut session = PtySession::spawn(&dir, &[]);
+    wait_initial_draw(&session);
+
+    let m_type = session.raw_len();
+    session.send(b"foo bar foo");
+    session.wait_for(m_type, "foo bar foo");
+
+    let m_search = session.raw_len();
+    session.send(CTRL_F);
+    session.wait_for(m_search, "Buscar:");
+    session.send(b"foo");
+    let m_found = session.raw_len();
+    session.send(ENTER);
+    session.wait_for(m_found, "Encontradas 2 coincidencias de 'foo'");
+
+    // Ctrl+Alt+R (bytes \x1b\x12) debe abrir "Reemplazar todo con: ", no "Reemplazar con: ".
+    let m_prompt = session.raw_len();
+    session.send(CTRL_ALT_R);
+    session.wait_for(m_prompt, "Reemplazar todo con:");
+
+    session.send(b"X");
+    let m_done = session.raw_len();
+    session.send(ENTER);
+    session.wait_for(m_done, "2 reemplazos de 'foo' por 'X'");
+
+    let m_save = session.raw_len();
+    session.send(CTRL_S);
+    session.wait_for(m_save, "Guardar como:");
+    let m_name = session.raw_len();
+    session.send(b"reemplazado.txt");
+    session.wait_for(m_name, "Guardar como: reemplazado.txt");
+    let m_saved = session.raw_len();
+    session.send(ENTER);
+    session.wait_for(m_saved, "guardado correctamente");
+
+    session.quit_cleanly();
+    assert_eq!(
+        fs::read_to_string(dir.join("reemplazado.txt")).unwrap(),
+        "X bar X"
+    );
+}
+
+#[test]
+fn ctrl_alt_c_copies_line_and_ctrl_y_redoes_via_legacy_terminal_bytes() {
+    let dir = unique_temp_dir("copy_line_alt");
+    let mut session = PtySession::spawn(&dir, &[]);
+    wait_initial_draw(&session);
+
+    let m_type = session.raw_len();
+    session.send(b"abc");
+    session.wait_for(m_type, "abc");
+
+    // Undo (\x1a) y redo (\x19) con Ctrl+Y: no depende de Ctrl+Shift+Z.
+    let m_undo = session.raw_len();
+    session.send(CTRL_Z);
+    session.wait_for(m_undo, "Deshecho");
+
+    let m_redo = session.raw_len();
+    session.send(CTRL_Y);
+    session.wait_for(m_redo, "Rehecho");
+
+    // Nueva línea abajo y volvemos arriba para copiar la línea "abc" completa.
+    let m_enter = session.raw_len();
+    session.send(ENTER);
+    session.wait_for(m_enter, "Linea 2/2");
+    session.send(b"\x1b[A"); // Flecha arriba (CSI A)
+    let m_copy = session.raw_len();
+    session.send(CTRL_ALT_C); // \x1b\x03 -> Ctrl+Alt+C
+    session.wait_for(m_copy, "Línea copiada");
+
+    // Pegamos al final de la línea con Ctrl+V (\x16) y guardamos para probar portapapeles.
+    session.send(b"\x16");
+    let m_save = session.raw_len();
+    session.send(CTRL_S);
+    session.wait_for(m_save, "Guardar como:");
+    let m_name = session.raw_len();
+    session.send(b"copia.txt");
+    session.wait_for(m_name, "Guardar como: copia.txt");
+    let m_saved = session.raw_len();
+    session.send(ENTER);
+    session.wait_for(m_saved, "guardado correctamente");
+
+    session.quit_cleanly();
+    assert_eq!(fs::read_to_string(dir.join("copia.txt")).unwrap(), "abcabc\n");
 }

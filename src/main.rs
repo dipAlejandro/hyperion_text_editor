@@ -712,6 +712,43 @@ mod tests {
     }
 
     #[test]
+    fn route_key_handles_ctrl_alt_shortcuts_without_colliding_with_ctrl() {
+        const ALT: KeyModifiers = KeyModifiers::ALT;
+        const CONTROL: KeyModifiers = KeyModifiers::CONTROL;
+        const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
+
+        let mut tabs = Tabs::new();
+        tabs.current_mut().insert_text("uno dos");
+        tabs.current_mut().move_to_line_start();
+
+        // Ctrl+Alt+R abre "Reemplazar todo", no "Reemplazar actual".
+        assert_eq!(
+            route_key(&mut tabs, &key(KeyCode::Char('r'), CONTROL | ALT)),
+            KeyAction::Prompt(PromptKind::ReplaceAll)
+        );
+        assert_eq!(
+            route_key(&mut tabs, &key(KeyCode::Char('r'), CONTROL)),
+            KeyAction::Prompt(PromptKind::ReplaceCurrent)
+        );
+        assert_eq!(
+            route_key(&mut tabs, &key(KeyCode::Char('r'), CONTROL | SHIFT)),
+            KeyAction::Prompt(PromptKind::ReplaceAll)
+        );
+
+        // Sin selección, Ctrl+C no copia; Ctrl+Alt+C sí copia la línea completa.
+        route_key(&mut tabs, &key(KeyCode::Char('c'), CONTROL));
+        assert_eq!(tabs.current().message(), Some("Nada seleccionado"));
+
+        route_key(&mut tabs, &key(KeyCode::Char('c'), CONTROL | ALT));
+        assert_eq!(tabs.current().message(), Some("Línea copiada"));
+
+        // Y el portapapeles realmente tiene la línea (pegar la inserta).
+        tabs.current_mut().move_to_line_end();
+        route_key(&mut tabs, &key(KeyCode::Char('v'), CONTROL));
+        assert_eq!(tabs.current().line_content(0), "uno dosuno dos");
+    }
+
+    #[test]
     fn route_key_quit_requires_confirmation_when_dirty() {
         let mut tabs = Tabs::new();
         tabs.current_mut().insert_char('x');
