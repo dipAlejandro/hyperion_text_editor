@@ -176,6 +176,164 @@ fn dispatch_non_interactive_key(editor: &mut Editor, key: &KeyEvent) -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PromptKind {
+    SaveAs,
+    Search,
+    ReplaceCurrent,
+    ReplaceAll,
+    GotoLine,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyAction {
+    Continue,
+    Quit,
+    OpenPicker,
+    Prompt(PromptKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyOutcome {
+    Continue,
+    Quit,
+}
+
+/// Enruta una tecla sin tocar la terminal ni pedir input interactivo.
+/// Las teclas que requieren un prompt o el file picker devuelven la acción
+/// correspondiente para que la ejecute `handle_key`.
+fn route_key(tabs: &mut Tabs, key: &KeyEvent) -> KeyAction {
+    if !keys::is_quit(key) {
+        tabs.current_mut().reset_pending_quit();
+    }
+
+    // Cada tecla reemplaza al mensaje anterior de forma explícita (sin matchear prefijos).
+    tabs.current_mut().clear_message();
+
+    if keys::is_quit(key) {
+        if tabs.current_mut().confirm_quit() && try_close_tab(tabs) {
+            return KeyAction::Quit;
+        }
+        KeyAction::Continue
+    } else if keys::is_new_tab(key) {
+        tabs.new_tab();
+        KeyAction::Continue
+    } else if keys::is_close_tab(key) {
+        if try_close_tab(tabs) {
+            KeyAction::Quit
+        } else {
+            KeyAction::Continue
+        }
+    } else if keys::is_next_tab(key) {
+        tabs.next_tab();
+        KeyAction::Continue
+    } else if keys::is_previous_tab(key) {
+        tabs.previous_tab();
+        KeyAction::Continue
+    } else if keys::is_save(key) {
+        if let Some(path) = tabs.current().filename.clone() {
+            tabs.current_mut().save_file(&path);
+            KeyAction::Continue
+        } else {
+            KeyAction::Prompt(PromptKind::SaveAs)
+        }
+    } else if keys::is_open(key) {
+        KeyAction::OpenPicker
+    } else if keys::is_search(key) {
+        KeyAction::Prompt(PromptKind::Search)
+    } else if keys::is_replace_current(key) {
+        if tabs.current().has_replacement() {
+            tabs.current_mut().replace_current_match();
+            KeyAction::Continue
+        } else {
+            KeyAction::Prompt(PromptKind::ReplaceCurrent)
+        }
+    } else if keys::is_replace_all(key) {
+        KeyAction::Prompt(PromptKind::ReplaceAll)
+    } else if keys::is_next_match(key) {
+        tabs.current_mut().next_match();
+        KeyAction::Continue
+    } else if keys::is_prev_match(key) {
+        tabs.current_mut().previous_match();
+        KeyAction::Continue
+    } else if keys::is_goto_line(key) {
+        KeyAction::Prompt(PromptKind::GotoLine)
+    } else {
+        dispatch_non_interactive_key(tabs.current_mut(), key);
+        KeyAction::Continue
+    }
+}
+
+fn apply_goto_input(editor: &mut Editor, input: &str) {
+    let parts: Vec<&str> = input.split(',').collect();
+    if parts.len() != 2 {
+        editor.set_message(messages::INVALID_FORMAT);
+        return;
+    }
+
+    match (
+        parts[0].trim().parse::<usize>(),
+        parts[1].trim().parse::<usize>(),
+    ) {
+        (Ok(line), Ok(col)) => {
+            if line == 0 || col == 0 {
+                editor.set_message(messages::LINES_START_AT_ONE);
+            } else {
+                editor.go_to_line((line - 1, col - 1));
+            }
+        }
+        _ => editor.set_message(messages::INVALID_NUMBERS),
+    }
+}
+
+fn run_prompt<W: Write>(tabs: &mut Tabs, kind: PromptKind, stdout: &mut W) {
+    match kind {
+        PromptKind::SaveAs => {
+            let name = request_input(stdout, "Guardar como: ");
+            if name.is_empty() {
+                tabs.current_mut().set_message(messages::SAVE_CANCELLED);
+            } else {
+                tabs.current_mut().save_file(&name);
+            }
+        }
+        PromptKind::Search => {
+            let query = request_input(stdout, "Buscar: ");
+            tabs.current_mut().search(&query);
+        }
+        PromptKind::ReplaceCurrent => {
+            let replacement = request_input(stdout, "Reemplazar con: ");
+            tabs.current_mut().set_replacement(&replacement);
+            tabs.current_mut().replace_current_match();
+        }
+        PromptKind::ReplaceAll => {
+            let replacement = request_input(stdout, "Reemplazar todo con: ");
+            tabs.current_mut().set_replacement(&replacement);
+            tabs.current_mut().replace_all_matches();
+        }
+        PromptKind::GotoLine => {
+            let coords = request_input(stdout, "Ir a (linea, columna): ");
+            apply_goto_input(tabs.current_mut(), &coords);
+        }
+    }
+}
+
+/// Despacha una tecla completa (incluyendo prompts/picker que leen la terminal).
+/// Devuelve `KeyOutcome::Quit` cuando el programa debe salir.
+fn handle_key<W: Write>(tabs: &mut Tabs, key: &KeyEvent, stdout: &mut W) -> KeyOutcome {
+    match route_key(tabs, key) {
+        KeyAction::Continue => {}
+        KeyAction::Quit => return KeyOutcome::Quit,
+        KeyAction::OpenPicker => match run_file_picker(stdout) {
+            Some(path) => tabs.current_mut().open_file(&path),
+            None => tabs.current_mut().set_message(messages::OPEN_CANCELLED),
+        },
+        KeyAction::Prompt(kind) => run_prompt(tabs, kind, stdout),
+    }
+
+    tabs.current_mut().adjust_scroll();
+    KeyOutcome::Continue
+}
+
 fn main() {
     install_panic_hook();
     let args = Args::parse_args();
@@ -190,7 +348,7 @@ fn main() {
             editor.open_file(&filepath);
         } else {
             editor.filename = Some(filepath.clone());
-            editor.state_msg = format!("Nuevo archivo: '{}' (Ctrl+S para guardar)", filepath);
+            editor.set_message(format!("Nuevo archivo: '{}' (Ctrl+S para guardar)", filepath));
         }
     } else {
         clear_screen(&mut stdout);
@@ -236,106 +394,9 @@ fn main() {
                 continue;
             }
             Event::Key(key) => {
-                if !keys::is_quit(&key) {
-                    tabs.current_mut().reset_pending_quit();
+                if handle_key(&mut tabs, &key, &mut stdout) == KeyOutcome::Quit {
+                    break;
                 }
-
-                {
-                    let editor = tabs.current_mut();
-                    if !editor.state_msg.starts_with(messages::DEFAULT_STATUS)
-                        && !editor.state_msg.starts_with("Nuevo archivo:")
-                        && !editor.state_msg.starts_with("Archivo '")
-                        && !editor.state_msg.starts_with("Encontradas")
-                        && !editor.state_msg.starts_with("Coincidencia")
-                        && !editor.state_msg.starts_with("Posicionado")
-                    {
-                        editor.state_msg = messages::DEFAULT_STATUS.to_string();
-                    }
-                }
-
-                if keys::is_quit(&key) {
-                    if tabs.current_mut().confirm_quit() && try_close_tab(&mut tabs) {
-                        break;
-                    }
-                    render(&tabs, &mut stdout);
-                    continue;
-                } else if keys::is_new_tab(&key) {
-                    tabs.new_tab();
-                } else if keys::is_close_tab(&key) {
-                    if try_close_tab(&mut tabs) {
-                        break;
-                    }
-                } else if keys::is_next_tab(&key) {
-                    tabs.next_tab();
-                } else if keys::is_previous_tab(&key) {
-                    tabs.previous_tab();
-                } else if keys::is_save(&key) {
-                    let path = match &tabs.current().filename {
-                        Some(name) => name.clone(),
-                        None => {
-                            let name = request_input(&mut stdout, "Guardar como: ");
-                            if name.is_empty() {
-                                tabs.current_mut().state_msg = messages::SAVE_CANCELLED.to_string();
-                                render(&tabs, &mut stdout);
-                                continue;
-                            }
-                            name
-                        }
-                    };
-                    tabs.current_mut().save_file(&path);
-                } else if keys::is_open(&key) {
-                    match run_file_picker(&mut stdout) {
-                        Some(path) => tabs.current_mut().open_file(&path),
-                        None => tabs.current_mut().state_msg = messages::OPEN_CANCELLED.to_string(),
-                    }
-                } else if keys::is_search(&key) {
-                    let query = request_input(&mut stdout, "Buscar: ");
-                    tabs.current_mut().search(&query);
-                } else if keys::is_replace_current(&key) {
-                    if !tabs.current().has_replacement() {
-                        let replacement = request_input(&mut stdout, "Reemplazar con: ");
-                        tabs.current_mut().set_replacement(&replacement);
-                    }
-                    tabs.current_mut().replace_current_match();
-                } else if keys::is_replace_all(&key) {
-                    let replacement = request_input(&mut stdout, "Reemplazar todo con: ");
-                    tabs.current_mut().set_replacement(&replacement);
-                    tabs.current_mut().replace_all_matches();
-                } else if keys::is_next_match(&key) {
-                    tabs.current_mut().next_match();
-                } else if keys::is_prev_match(&key) {
-                    tabs.current_mut().previous_match();
-                } else if keys::is_goto_line(&key) {
-                    let coords_str = request_input(&mut stdout, "Ir a (linea, columna): ");
-                    let parts: Vec<&str> = coords_str.split(',').collect();
-
-                    if parts.len() != 2 {
-                        tabs.current_mut().state_msg = messages::INVALID_FORMAT.to_string();
-                        render(&tabs, &mut stdout);
-                        continue;
-                    }
-
-                    match (
-                        parts[0].trim().parse::<usize>(),
-                        parts[1].trim().parse::<usize>(),
-                    ) {
-                        (Ok(line), Ok(col)) => {
-                            if line == 0 || col == 0 {
-                                tabs.current_mut().state_msg =
-                                    messages::LINES_START_AT_ONE.to_string();
-                            } else {
-                                tabs.current_mut().go_to_line((line - 1, col - 1));
-                            }
-                        }
-                        _ => {
-                            tabs.current_mut().state_msg = messages::INVALID_NUMBERS.to_string();
-                        }
-                    }
-                } else {
-                    dispatch_non_interactive_key(tabs.current_mut(), &key);
-                }
-
-                tabs.current_mut().adjust_scroll();
                 render(&tabs, &mut stdout);
             }
             _ => {}
@@ -600,5 +661,82 @@ mod tests {
         editor.extend_selection_to(0, 3); // arrastra hasta "tercera"
 
         assert_eq!(editor.cursor_position(), (0, 2));
+    }
+
+    #[test]
+    fn route_key_clears_previous_message_explicitly() {
+        let mut tabs = Tabs::new();
+        tabs.current_mut().set_message("Mensaje que no matchea ningún prefijo especial");
+
+        let action = route_key(&mut tabs, &key(KeyCode::Down, KeyModifiers::NONE));
+
+        assert_eq!(action, KeyAction::Continue);
+        assert_eq!(tabs.current().message(), None);
+    }
+
+    #[test]
+    fn route_key_sets_new_message_for_handled_action() {
+        let mut tabs = Tabs::new();
+        tabs.current_mut().insert_text("uno dos uno");
+        tabs.current_mut().search("uno");
+        tabs.current_mut().clear_message();
+
+        let action = route_key(&mut tabs, &key(KeyCode::Char('n'), KeyModifiers::CONTROL));
+
+        assert_eq!(action, KeyAction::Continue);
+        assert_eq!(tabs.current().message(), Some("Coincidencia 2/2: 'uno'"));
+    }
+
+    #[test]
+    fn route_key_distinguishes_prompt_actions_from_direct_ones() {
+        let mut tabs = Tabs::new();
+
+        assert_eq!(
+            route_key(&mut tabs, &key(KeyCode::Char('s'), KeyModifiers::CONTROL)),
+            KeyAction::Prompt(PromptKind::SaveAs)
+        );
+        assert_eq!(
+            route_key(&mut tabs, &key(KeyCode::Char('o'), KeyModifiers::CONTROL)),
+            KeyAction::OpenPicker
+        );
+        assert_eq!(
+            route_key(&mut tabs, &key(KeyCode::Char('f'), KeyModifiers::CONTROL)),
+            KeyAction::Prompt(PromptKind::Search)
+        );
+        assert_eq!(
+            route_key(&mut tabs, &key(KeyCode::Char('g'), KeyModifiers::CONTROL)),
+            KeyAction::Prompt(PromptKind::GotoLine)
+        );
+    }
+
+    #[test]
+    fn route_key_quit_requires_confirmation_when_dirty() {
+        let mut tabs = Tabs::new();
+        tabs.current_mut().insert_char('x');
+
+        let first = route_key(&mut tabs, &key(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        assert_eq!(first, KeyAction::Continue);
+        assert_eq!(tabs.labels().len(), 1);
+
+        let second = route_key(&mut tabs, &key(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        assert_eq!(second, KeyAction::Quit);
+    }
+
+    #[test]
+    fn apply_goto_input_handles_valid_and_invalid_formats() {
+        let mut editor = Editor::new();
+        editor.insert_text("hola mundo\nsegunda linea\ntercera");
+
+        apply_goto_input(&mut editor, " 2 , 4 ");
+        assert_eq!(editor.cursor_position(), (3, 1));
+
+        apply_goto_input(&mut editor, "2");
+        assert_eq!(editor.message(), Some(messages::INVALID_FORMAT));
+
+        apply_goto_input(&mut editor, "0,3");
+        assert_eq!(editor.message(), Some(messages::LINES_START_AT_ONE));
+
+        apply_goto_input(&mut editor, "a,b");
+        assert_eq!(editor.message(), Some(messages::INVALID_NUMBERS));
     }
 }

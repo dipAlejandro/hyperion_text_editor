@@ -25,7 +25,7 @@ pub struct Editor {
     cursor_x: usize,
     cursor_y: usize,
     pub filename: Option<String>,
-    pub state_msg: String,
+    status_msg: Option<String>,
     window_sizes: (u16, u16),
     offset_row: usize,
     offset_col: usize,
@@ -74,7 +74,7 @@ impl Editor {
             cursor_x: 0,
             cursor_y: 0,
             filename: None,
-            state_msg: messages::DEFAULT_STATUS.to_string(),
+            status_msg: None,
             window_sizes,
             offset_row: 0,
             offset_col: 0,
@@ -187,7 +187,7 @@ impl Editor {
     }
     pub fn undo(&mut self) {
         let Some(state) = self.undo_stack.pop_back() else {
-            self.state_msg = "Nada para deshacer".to_string();
+            self.set_message("Nada para deshacer");
             return;
         };
 
@@ -205,12 +205,12 @@ impl Editor {
         self.last_edit_group = None;
         self.search.clear();
         self.selection_anchor = None;
-        self.state_msg = "Deshecho".to_string();
+        self.set_message("Deshecho");
     }
 
     pub fn redo(&mut self) {
         let Some(state) = self.redo_stack.pop() else {
-            self.state_msg = "Nada para rehacer".to_string();
+            self.set_message("Nada para rehacer");
             return;
         };
 
@@ -228,7 +228,7 @@ impl Editor {
         self.last_edit_group = None;
         self.search.clear();
         self.selection_anchor = None;
-        self.state_msg = "Rehecho".to_string();
+        self.set_message("Rehecho");
     }
     pub fn set_replacement(&mut self, replacement: &str) {
         self.replacement = replacement.to_string();
@@ -240,7 +240,7 @@ impl Editor {
 
     pub fn replace_current_match(&mut self) {
         let Some(m) = self.search.current_match().cloned() else {
-            self.state_msg = messages::NO_ACTIVE_SEARCH.to_string();
+            self.set_message(messages::NO_ACTIVE_SEARCH);
             return;
         };
 
@@ -262,14 +262,14 @@ impl Editor {
 
         if count > 0 {
             self.jump_to_current_match();
-            self.state_msg = format!("Reemplazado. {} coincidencias restantes", count);
+            self.set_message(format!("Reemplazado. {} coincidencias restantes", count));
         } else {
-            self.state_msg = "Reemplazado. Sin más coincidencias".to_string();
+            self.set_message("Reemplazado. Sin más coincidencias");
         }
     }
     pub fn replace_all_matches(&mut self) {
         let Some(query) = self.search.query().cloned() else {
-            self.state_msg = messages::NO_ACTIVE_SEARCH.to_string();
+            self.set_message(messages::NO_ACTIVE_SEARCH);
             return;
         };
         let replacement = self.replacement.clone();
@@ -279,7 +279,7 @@ impl Editor {
         let count = temp_search.search(&query, &lines);
 
         if count == 0 {
-            self.state_msg = format!("No se encontró '{}'", query);
+            self.set_message(format!("No se encontró '{}'", query));
             return;
         }
 
@@ -295,7 +295,7 @@ impl Editor {
         self.cursor_x = 0;
         self.selection_anchor = None;
         self.search.clear();
-        self.state_msg = format!("{} reemplazos de '{}' por '{}'", count, query, replacement);
+        self.set_message(format!("{} reemplazos de '{}' por '{}'", count, query, replacement));
     }
     pub fn open_file(&mut self, path: &str) {
         match TextBuffer::from_file(path) {
@@ -314,10 +314,10 @@ impl Editor {
                 self.replacement.clear();
                 self.dirty = false;
                 self.pending_quit = false;
-                self.state_msg = format!("Archivo '{}' cargado correctamente", path);
+                self.set_message(format!("Archivo '{}' cargado correctamente", path));
             }
             Err(e) => {
-                self.state_msg = format!("Error al abrir el archivo: {}", e);
+                self.set_message(format!("Error al abrir el archivo: {}", e));
             }
         }
     }
@@ -330,13 +330,13 @@ impl Editor {
         match self.buffer.save_to_file(path) {
             Ok(_) => {
                 self.filename = Some(path.to_string());
-                self.state_msg = format!("Archivo '{}' guardado correctamente.", path);
+                self.set_message(format!("Archivo '{}' guardado correctamente.", path));
                 self.dirty = false;
                 self.last_edit_group = None;
                 self.pending_quit = false;
             }
             Err(e) => {
-                self.state_msg = format!("Error al intentar guardar el archivo: {}", e);
+                self.set_message(format!("Error al intentar guardar el archivo: {}", e));
             }
         }
     }
@@ -346,6 +346,19 @@ impl Editor {
     }
     pub fn is_dirty(&self) -> bool {
         self.dirty
+    }
+
+    pub fn set_message(&mut self, message: impl Into<String>) {
+        self.status_msg = Some(message.into());
+    }
+
+    pub fn clear_message(&mut self) {
+        self.status_msg = None;
+    }
+
+    #[cfg(test)]
+    pub fn message(&self) -> Option<&str> {
+        self.status_msg.as_deref()
     }
 
     /// Marca que se pidió salir con cambios sin guardar. Devuelve true
@@ -360,8 +373,7 @@ impl Editor {
         }
 
         self.pending_quit = true;
-        self.state_msg =
-            "Cambios sin guardar. Presioná Ctrl+Q de nuevo para salir sin guardar.".to_string();
+        self.set_message("Cambios sin guardar. Presioná Ctrl+Q de nuevo para salir sin guardar.");
         false
     }
 
@@ -452,17 +464,17 @@ impl Editor {
         self.selection_anchor = Some((0, 0));
         self.cursor_y = last_line;
         self.cursor_x = last_col;
-        self.state_msg = "Todo seleccionado".to_string();
+        self.set_message("Todo seleccionado");
     }
     pub fn cut_selection(&mut self) {
         let Some((start, end)) = self.selection_range() else {
-            self.state_msg = "Nada seleccionado".to_string();
+            self.set_message("Nada seleccionado");
             return;
         };
 
         self.clipboard = self.extract_range(start, end);
         self.delete_selection();
-        self.state_msg = "Selección cortada".to_string();
+        self.set_message("Selección cortada");
     }
     pub fn move_up(&mut self) {
         if self.cursor_y > 0 {
@@ -656,15 +668,15 @@ impl Editor {
         let count = self.search.search(query, &lines);
 
         if query.is_empty() {
-            self.state_msg = messages::SEARCH_CANCELLED.to_string();
+            self.set_message(messages::SEARCH_CANCELLED);
             return;
         }
 
         if count > 0 {
             self.jump_to_current_match();
-            self.state_msg = format!("Encontradas {} coincidencias de '{}'", count, query);
+            self.set_message(format!("Encontradas {} coincidencias de '{}'", count, query));
         } else {
-            self.state_msg = format!("No se encontró '{}'", query);
+            self.set_message(format!("No se encontró '{}'", query));
         }
     }
 
@@ -673,12 +685,12 @@ impl Editor {
             self.cursor_y = m.line;
             self.cursor_x = m.start_col;
             if let Some(idx) = self.search.current_index() {
-                self.state_msg = format!(
+                self.set_message(format!(
                     "Coincidencia {}/{}: '{}'",
                     idx + 1,
                     self.search.match_count(),
                     self.search.query().unwrap_or(&String::new())
-                );
+                ));
             }
         }
     }
@@ -687,7 +699,7 @@ impl Editor {
         if self.search.next_match().is_some() {
             self.jump_to_current_match();
         } else {
-            self.state_msg = messages::NO_ACTIVE_SEARCH.to_string();
+            self.set_message(messages::NO_ACTIVE_SEARCH);
         }
     }
 
@@ -695,17 +707,17 @@ impl Editor {
         if self.search.previous_match().is_some() {
             self.jump_to_current_match();
         } else {
-            self.state_msg = messages::NO_ACTIVE_SEARCH.to_string();
+            self.set_message(messages::NO_ACTIVE_SEARCH);
         }
     }
 
     pub fn go_to_line(&mut self, coords: (usize, usize)) {
         if !self.buffer.is_valid_line(coords.0) {
-            self.state_msg = format!(
+            self.set_message(format!(
                 "Línea {} no existe. El documento tiene {} líneas",
                 coords.0 + 1,
                 self.buffer.line_count()
-            );
+            ));
             return;
         }
 
@@ -714,33 +726,33 @@ impl Editor {
 
         if coords.1 >= line_length {
             self.cursor_x = line_length;
-            self.state_msg = format!(
+            self.set_message(format!(
                 "Columna {} fuera de rango. Posicionado al final de la línea (columna {})",
                 coords.1 + 1,
                 line_length
-            );
+            ));
         } else {
             self.cursor_x = coords.1;
-            self.state_msg = format!(
+            self.set_message(format!(
                 "Posicionado en línea {}, columna {}",
                 self.cursor_y + 1,
                 self.cursor_x + 1
-            );
+            ));
         }
     }
 
     pub fn copy_line(&mut self) {
         self.clipboard = self.buffer.line(self.cursor_y);
         if self.clipboard.is_empty() {
-            self.state_msg = "Línea vacía copiada".to_string();
+            self.set_message("Línea vacía copiada");
         } else {
-            self.state_msg = "Línea copiada".to_string();
+            self.set_message("Línea copiada");
         }
     }
 
     pub fn paste_clipboard(&mut self) {
         if self.clipboard.is_empty() {
-            self.state_msg = "Portapapeles vacío".to_string();
+            self.set_message("Portapapeles vacío");
             return;
         }
 
@@ -760,19 +772,19 @@ impl Editor {
 
     pub fn copy_selection(&mut self) {
         let Some(anchor) = self.selection_anchor else {
-            self.state_msg = "Nada seleccionado".to_string();
+            self.set_message("Nada seleccionado");
             return;
         };
 
         let (start, end) = order_positions(anchor, (self.cursor_y, self.cursor_x));
 
         if start == end {
-            self.state_msg = "Nada seleccionado".to_string();
+            self.set_message("Nada seleccionado");
             return;
         }
 
         self.clipboard = self.extract_range(start, end);
-        self.state_msg = "Selección copiada".to_string();
+        self.set_message("Selección copiada");
     }
 
     fn extract_range(&self, start: (usize, usize), end: (usize, usize)) -> String {
@@ -889,11 +901,12 @@ impl Editor {
             self.ui_theme.status_bar_fg,
         );
 
-        if self.state_msg != messages::DEFAULT_STATUS {
-            ui::render_message(&mut out, message_row, width, &self.state_msg);
-        } else {
-            ui::render_message(&mut out, message_row, width, "");
-        }
+        ui::render_message(
+            &mut out,
+            message_row,
+            width,
+            self.status_msg.as_deref().unwrap_or(""),
+        );
         ui::render_message(&mut out, default_row, width, messages::DEFAULT_STATUS);
 
         let (visual_x, visual_y) = self.cursor_screen_position();

@@ -28,5 +28,5 @@ Single Rust terminal editor crate (`hyperion_text_editor`, edition 2024). The ac
 
 - User-facing strings, status messages, comments, README, and CONTRIBUTING are in **Spanish**; keep new user-visible text in Spanish.
 - Terminal cleanup: `main` installs a panic hook that calls `terminal::cleanup()`. Any new non-panic early exit must still restore the terminal.
-- Rendering and event dispatch are separated so tests can drive `Editor`/`dispatch_non_interactive_key` without entering raw mode. Prefer keeping logic in testable `Editor`/helper methods rather than inline in the `main` loop.
+- Rendering and event dispatch are separated so tests can drive `Editor`/`route_key`/`dispatch_non_interactive_key` without entering raw mode. `route_key` returns a `KeyAction` (`Continue`, `Quit`, `OpenPicker`, `Prompt(PromptKind)`); `handle_key` executes prompts (`request_input`) and the file picker (`run_file_picker`) in the real loop. Prefer keeping logic in testable `Editor`/helper methods rather than inline in the `main` loop.
 - Unit tests for file/config behavior create unique temp dirs via a timestamp under `std::env::temp_dir()`; follow that pattern instead of fixed paths.
