@@ -1,0 +1,32 @@
+# AGENTS.md
+
+Single Rust terminal editor crate (`hyperion_text_editor`, edition 2024). The actual binary is named **`hy`** (`[[bin]]` in `Cargo.toml`); README/release asset names saying `hyperion` are stale.
+
+## Commands
+
+- Build: `cargo build` / `cargo build --release`
+- Test: `cargo test` (46 inline unit tests, no TTY required)
+- Single test: `cargo test editor::tests::insert_tab_adds_spaces_and_moves_cursor`
+- No rustfmt/clippy config and no test CI workflow; `.github/workflows/release.yml` only cross-builds and uploads `hy-<target>.(tar.gz|zip)` on tags `v*` / GitHub releases.
+- `cargo test` and `cargo build` must pass with no warnings (per `CONTRIBUTING.md`).
+
+## Contribution workflow
+
+- Development happens on `develop`; `main` only holds released versions. Branch from `develop` and open PRs against `develop`, not `main`.
+
+## Architecture
+
+- `src/main.rs`: event loop, global key dispatch, file-picker loop, panic hook, tests for key dispatch. All modules are declared here (binary crate, no `lib.rs`), so unit tests live in inline `#[cfg(test)] mod tests`.
+- `src/editor.rs`: per-tab `Editor` state (cursor, viewport, undo/redo, selection, clipboard, dirty flag, search state). Most editing operations live here.
+- `src/buffer.rs`: `TextBuffer` backed by `ropey::Rope`.
+- `src/tabs.rs`: `Tabs` collection; each tab owns its own `Editor`, dirty state, and config.
+- `src/terminal.rs`: raw-mode init/cleanup, keybinding predicates (`keys::*`), user-visible message strings (`messages::*`), event reading, prompt input.
+- `src/ui.rs`, `src/syntax.rs`, `src/search.rs`, `src/picker.rs`: rendering, line tokenizer/extension detection, search, fuzzy file picker.
+- `src/config.rs`: TOML config discovery (`HYPERION_CONFIG`, `./.hyperion.toml`, `./hyperion.toml`, XDG, `~/.config/hyperion/config.toml`) and parsers. `Editor::new` reloads config from disk and reads real cwd/home/env; avoid leaving a `.hyperion.toml` or `HYPERION_CONFIG` around when running tests.
+
+## Conventions and gotchas
+
+- User-facing strings, status messages, comments, README, and CONTRIBUTING are in **Spanish**; keep new user-visible text in Spanish.
+- Terminal cleanup: `main` installs a panic hook that calls `terminal::cleanup()`. Any new non-panic early exit must still restore the terminal.
+- Rendering and event dispatch are separated so tests can drive `Editor`/`dispatch_non_interactive_key` without entering raw mode. Prefer keeping logic in testable `Editor`/helper methods rather than inline in the `main` loop.
+- Unit tests for file/config behavior create unique temp dirs via a timestamp under `std::env::temp_dir()`; follow that pattern instead of fixed paths.
