@@ -2,6 +2,7 @@ use crossterm::style::Color;
 use serde::Deserialize;
 use std::{
     env, fs,
+    ffi::OsString,
     path::{Path, PathBuf},
 };
 
@@ -301,9 +302,18 @@ fn find_config_path() -> Option<PathBuf> {
     let current_dir = env::current_dir().ok();
     let env_config = env::var_os("HYPERION_CONFIG").map(PathBuf::from);
     let xdg_config_home = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let home_dir = env::var_os("HOME").map(PathBuf::from);
+    let home_dir = home_dir_from_values(env::var_os("HOME"), env::var_os("USERPROFILE"));
 
     find_config_path_with(current_dir, env_config, xdg_config_home, home_dir)
+}
+
+/// Directorio home del usuario: `HOME` tiene prioridad y `USERPROFILE` es el
+/// fallback habitual en Windows (donde `HOME` suele no estar definida).
+/// Se ignoran valores vacíos para no resolver rutas relativas al cwd.
+fn home_dir_from_values(home: Option<OsString>, userprofile: Option<OsString>) -> Option<PathBuf> {
+    home.filter(|value| !value.is_empty())
+        .or_else(|| userprofile.filter(|value| !value.is_empty()))
+        .map(PathBuf::from)
 }
 
 fn find_config_path_with(
@@ -506,6 +516,36 @@ mod tests {
         );
 
         assert_eq!(path, Some(env_path));
+    }
+
+    #[test]
+    fn home_dir_prefers_non_empty_home_over_userprofile() {
+        let home = home_dir_from_values(
+            Some(OsString::from("/home/dahl")),
+            Some(OsString::from("C:\\Users\\dahl")),
+        );
+        assert_eq!(home, Some(PathBuf::from("/home/dahl")));
+    }
+
+    #[test]
+    fn home_dir_falls_back_to_userprofile_when_home_missing_or_empty() {
+        let from_missing = home_dir_from_values(None, Some(OsString::from("C:\\Users\\dahl")));
+        assert_eq!(from_missing, Some(PathBuf::from("C:\\Users\\dahl")));
+
+        let from_empty = home_dir_from_values(
+            Some(OsString::from("")),
+            Some(OsString::from("C:\\Users\\dahl")),
+        );
+        assert_eq!(from_empty, Some(PathBuf::from("C:\\Users\\dahl")));
+    }
+
+    #[test]
+    fn home_dir_is_none_when_both_empty_or_missing() {
+        assert_eq!(home_dir_from_values(None, None), None);
+        assert_eq!(
+            home_dir_from_values(Some(OsString::new()), Some(OsString::new())),
+            None
+        );
     }
 
     #[test]

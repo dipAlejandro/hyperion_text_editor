@@ -286,35 +286,37 @@ fn apply_goto_input(editor: &mut Editor, input: &str) {
     }
 }
 
-fn run_prompt<W: Write>(tabs: &mut Tabs, kind: PromptKind, stdout: &mut W) {
-    match kind {
-        PromptKind::SaveAs => {
-            let name = request_input(stdout, "Guardar como: ");
-            if name.is_empty() {
-                tabs.current_mut().set_message(messages::SAVE_CANCELLED);
-            } else {
-                tabs.current_mut().save_file(&name);
-            }
+fn apply_prompt_result(editor: &mut Editor, kind: PromptKind, input: Option<String>) {
+    match (kind, input) {
+        (PromptKind::SaveAs, Some(name)) if !name.is_empty() => editor.save_file(&name),
+        (PromptKind::SaveAs, _) => editor.set_message(messages::SAVE_CANCELLED),
+        (PromptKind::Search, Some(query)) => editor.search(&query),
+        (PromptKind::Search, None) => editor.set_message(messages::SEARCH_CANCELLED),
+        (PromptKind::ReplaceCurrent, Some(replacement)) => {
+            editor.set_replacement(&replacement);
+            editor.replace_current_match();
         }
-        PromptKind::Search => {
-            let query = request_input(stdout, "Buscar: ");
-            tabs.current_mut().search(&query);
+        (PromptKind::ReplaceCurrent, None) => editor.set_message(messages::REPLACE_CANCELLED),
+        (PromptKind::ReplaceAll, Some(replacement)) => {
+            editor.set_replacement(&replacement);
+            editor.replace_all_matches();
         }
-        PromptKind::ReplaceCurrent => {
-            let replacement = request_input(stdout, "Reemplazar con: ");
-            tabs.current_mut().set_replacement(&replacement);
-            tabs.current_mut().replace_current_match();
-        }
-        PromptKind::ReplaceAll => {
-            let replacement = request_input(stdout, "Reemplazar todo con: ");
-            tabs.current_mut().set_replacement(&replacement);
-            tabs.current_mut().replace_all_matches();
-        }
-        PromptKind::GotoLine => {
-            let coords = request_input(stdout, "Ir a (linea, columna): ");
-            apply_goto_input(tabs.current_mut(), &coords);
-        }
+        (PromptKind::ReplaceAll, None) => editor.set_message(messages::REPLACE_CANCELLED),
+        (PromptKind::GotoLine, Some(coords)) => apply_goto_input(editor, &coords),
+        (PromptKind::GotoLine, None) => editor.set_message(messages::GOTO_CANCELLED),
     }
+}
+
+fn run_prompt<W: Write>(tabs: &mut Tabs, kind: PromptKind, stdout: &mut W) {
+    let prompt = match kind {
+        PromptKind::SaveAs => "Guardar como: ",
+        PromptKind::Search => "Buscar: ",
+        PromptKind::ReplaceCurrent => "Reemplazar con: ",
+        PromptKind::ReplaceAll => "Reemplazar todo con: ",
+        PromptKind::GotoLine => "Ir a (linea, columna): ",
+    };
+    let input = request_input(stdout, prompt);
+    apply_prompt_result(tabs.current_mut(), kind, input);
 }
 
 /// Despacha una tecla completa (incluyendo prompts/picker que leen la terminal).
@@ -738,5 +740,61 @@ mod tests {
 
         apply_goto_input(&mut editor, "a,b");
         assert_eq!(editor.message(), Some(messages::INVALID_NUMBERS));
+    }
+
+    #[test]
+    fn cancelling_prompts_with_esc_does_not_mutate_editor_state() {
+        let mut editor = Editor::new();
+        editor.insert_text("uno dos uno");
+        editor.search("uno");
+        editor.set_replacement("reemplazo_previo");
+        editor.clear_message();
+
+        apply_prompt_result(&mut editor, PromptKind::Search, None);
+        assert_eq!(editor.message(), Some(messages::SEARCH_CANCELLED));
+
+        apply_prompt_result(&mut editor, PromptKind::ReplaceAll, None);
+        assert_eq!(editor.message(), Some(messages::REPLACE_CANCELLED));
+        assert_eq!(editor.line_content(0), "uno dos uno");
+        assert!(editor.has_replacement());
+
+        apply_prompt_result(&mut editor, PromptKind::ReplaceCurrent, None);
+        assert_eq!(editor.message(), Some(messages::REPLACE_CANCELLED));
+        assert_eq!(editor.line_content(0), "uno dos uno");
+
+        apply_prompt_result(&mut editor, PromptKind::GotoLine, None);
+        assert_eq!(editor.message(), Some(messages::GOTO_CANCELLED));
+        assert_eq!(editor.cursor_position(), (0, 0));
+
+        apply_prompt_result(&mut editor, PromptKind::SaveAs, None);
+        assert_eq!(editor.message(), Some(messages::SAVE_CANCELLED));
+        assert!(editor.filename.is_none());
+    }
+
+    #[test]
+    fn empty_save_as_input_cancels_without_saving() {
+        let mut editor = Editor::new();
+        editor.insert_text("contenido");
+
+        apply_prompt_result(&mut editor, PromptKind::SaveAs, Some(String::new()));
+
+        assert_eq!(editor.message(), Some(messages::SAVE_CANCELLED));
+        assert!(editor.filename.is_none());
+        assert!(editor.is_dirty());
+    }
+
+    #[test]
+    fn confirmed_replace_all_prompt_applies_replacement() {
+        let mut editor = Editor::new();
+        editor.insert_text("uno dos uno");
+        editor.search("uno");
+
+        apply_prompt_result(
+            &mut editor,
+            PromptKind::ReplaceAll,
+            Some("dos".to_string()),
+        );
+
+        assert_eq!(editor.line_content(0), "dos dos dos");
     }
 }

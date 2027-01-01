@@ -113,6 +113,9 @@ Sin argumentos, abre el editor con un buffer nuevo sin nombre.
 - `Ctrl+Shift+R` - Reemplazar todas las coincidencias
 - `Ctrl+G` - Ir a línea
 
+En cualquier prompt (guardar como, buscar, reemplazar, ir a línea) `Esc` o `Ctrl+C`
+cancela la operación sin aplicar cambios ni usar el texto ingresado parcialmente.
+
 ### Edición
 - `Ctrl+Z` - Deshacer
 - `Ctrl+Y` / `Ctrl+Shift+Z` - Rehacer
@@ -122,6 +125,7 @@ Sin argumentos, abre el editor con un buffer nuevo sin nombre.
 - `Ctrl+Shift+C` - Copiar línea completa
 - `Ctrl+V` - Pegar
 - `Tab` - Insertar espacios (cantidad configurable, ver `tab_size`)
+- Los `\t` ya presentes en un archivo se muestran con tabulaciones de `tab_size` celdas y se conservan sin cambios al guardar
 - `Enter` - Nueva línea (con auto-indentación)
 - `Delete` / `Backspace` - Borrar carácter siguiente / anterior (borra la selección si hay una)
 
@@ -183,6 +187,9 @@ a una ruta con `~`, por ejemplo:
 ```bash
 export HYPERION_CONFIG="~/.config/hyperion/config.toml"
 ```
+
+El directorio home (`~` y la opción 5) se resuelve con `HOME` y, si `HOME` no está
+definida o está vacía, con `USERPROFILE` (habitual en Windows).
 
 Todas las secciones son opcionales; lo que no se especifica usa su
 valor por defecto.

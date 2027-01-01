@@ -100,8 +100,10 @@ impl Editor {
 
     pub fn cursor_screen_position(&self) -> (u16, u16) {
         let line_num_width = self.line_num_width();
+        let line = self.buffer.line(self.cursor_y);
+        let cursor_visual_x = ui::visual_col_for_char(&line, self.cursor_x, self.tab_size);
         let (x, y) = ui::calculate_visual_cursor_position(
-            self.cursor_x,
+            cursor_visual_x,
             self.cursor_y,
             self.offset_col,
             self.offset_row,
@@ -549,9 +551,11 @@ impl Editor {
 
         let line_num_width = self.line_num_width();
         let clicked_col = screen_col as usize;
-        let target_x = clicked_col
+        let target_visual_x = clicked_col
             .saturating_sub(line_num_width)
             .saturating_add(self.offset_col);
+        let line = self.buffer.line(target_y);
+        let target_x = ui::char_col_for_visual(&line, target_visual_x, self.tab_size);
         let target_x = self.buffer.clamp_column(target_y, target_x);
 
         Some((target_y, target_x))
@@ -619,9 +623,11 @@ impl Editor {
 
         let line_num_width = self.line_num_width();
         let visible_cols = (self.window_sizes.0 as usize).saturating_sub(line_num_width);
+        let line = self.buffer.line(self.cursor_y);
+        let cursor_visual_x = ui::visual_col_for_char(&line, self.cursor_x, self.tab_size);
 
-        if self.cursor_x < self.offset_col {
-            self.offset_col = self.cursor_x;
+        if cursor_visual_x < self.offset_col {
+            self.offset_col = cursor_visual_x;
         }
 
         if visible_cols == 0 {
@@ -629,8 +635,8 @@ impl Editor {
             return;
         }
 
-        if self.cursor_x >= self.offset_col + visible_cols {
-            self.offset_col = self.cursor_x - visible_cols + 1;
+        if cursor_visual_x >= self.offset_col + visible_cols {
+            self.offset_col = cursor_visual_x - visible_cols + 1;
         }
     }
 
@@ -651,11 +657,13 @@ impl Editor {
 
         let line_num_width = self.line_num_width();
         let visible_cols = width.saturating_sub(line_num_width as u16).max(1) as usize;
-        let line_length = self.buffer.line_length(self.cursor_y);
-        let max_offset_col = line_length.saturating_sub(visible_cols);
+        let line = self.buffer.line(self.cursor_y);
+        let line_visual_width = ui::visual_col_for_char(&line, line.chars().count(), self.tab_size);
+        let cursor_visual_x = ui::visual_col_for_char(&line, self.cursor_x, self.tab_size);
+        let max_offset_col = line_visual_width.saturating_sub(visible_cols);
 
-        if self.offset_col > self.cursor_x {
-            self.offset_col = self.cursor_x;
+        if self.offset_col > cursor_visual_x {
+            self.offset_col = cursor_visual_x;
         }
         if self.offset_col > max_offset_col {
             self.offset_col = max_offset_col;
@@ -874,6 +882,7 @@ impl Editor {
                 ui::LineViewport {
                     start_col: self.offset_col,
                     visible_cols,
+                    tab_size: self.tab_size,
                 },
                 &self.search,
                 ui::SyntaxRenderConfig {
@@ -1155,6 +1164,83 @@ mod tests {
         editor.save_file(path_str);
 
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "abcx\r\ndef\r\n");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn cursor_after_tab_uses_visual_screen_column() {
+        let mut editor = Editor::new();
+        editor.tab_size = 4;
+        editor.show_line_numbers = false;
+        editor.update_window_size(80, 24);
+        editor.insert_text("\tfoo");
+
+        // 4 caracteres de buffer (\t f o o) ocupan 4 + 3 = 7 celdas visuales.
+        editor.move_to_line_end();
+        assert_eq!(editor.cursor_screen_position(), (7, 1));
+
+        editor.insert_char('!');
+        assert_eq!(editor.cursor_screen_position(), (8, 1));
+    }
+
+    #[test]
+    fn click_with_tabs_maps_visual_cells_to_char_columns() {
+        let mut editor = Editor::new();
+        editor.tab_size = 4;
+        editor.show_line_numbers = false;
+        editor.update_window_size(80, 24);
+        editor.insert_text("\tfoo");
+
+        // Celdas visuales 0..4 son el tab; la celda 4 corresponde a 'f' (char 1).
+        editor.start_selection_at(2, 1);
+        assert_eq!(editor.cursor_position(), (0, 0));
+
+        editor.start_selection_at(4, 1);
+        assert_eq!(editor.cursor_position(), (1, 0));
+
+        editor.start_selection_at(7, 1);
+        assert_eq!(editor.cursor_position(), (4, 0));
+    }
+
+    #[test]
+    fn horizontal_scroll_with_tabs_uses_visual_columns() {
+        let mut editor = Editor::new();
+        editor.tab_size = 4;
+        editor.show_line_numbers = false;
+        editor.update_window_size(6, 24);
+        editor.insert_text("\tabcdef");
+        editor.move_to_line_end();
+        editor.adjust_scroll();
+
+        // Cursor visual en 10, ancho visible 6 -> offset visual 5.
+        assert_eq!(editor.offset_col, 5);
+        assert_eq!(editor.cursor_screen_position().0, 5);
+    }
+
+    #[test]
+    fn opened_file_tabs_are_preserved_on_disk() {
+        let path = std::env::temp_dir().join(format!(
+            "hyperion_tabs_keep_{}_{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path_str = path.to_str().unwrap();
+
+        std::fs::write(&path, "\tfoo\n\tbar\n").unwrap();
+
+        let mut editor = Editor::new();
+        editor.open_file(path_str);
+        editor.move_to_line_end();
+        editor.insert_char('!');
+        editor.save_file(path_str);
+
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "\tfoo!\n\tbar\n"
+        );
         let _ = std::fs::remove_file(path);
     }
 }
