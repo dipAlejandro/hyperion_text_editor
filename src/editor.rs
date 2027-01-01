@@ -47,6 +47,7 @@ struct UndoState {
     rope: Rope,
     cursor_x: usize,
     cursor_y: usize,
+    dirty: bool,
 }
 
 impl Editor {
@@ -105,6 +106,7 @@ impl Editor {
             rope: self.buffer.snapshot(),
             cursor_x: self.cursor_x,
             cursor_y: self.cursor_y,
+            dirty: self.dirty,
         });
         if self.undo_stack.len() > Self::MAX_UNDO_HISTORY {
             self.undo_stack.remove(0);
@@ -119,8 +121,15 @@ impl Editor {
             return;
         }
 
-        self.delete_selection();
+        let normalized = if text.contains('\r') {
+            std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
+        let text = normalized.as_ref();
+
         self.push_undo_snapshot();
+        self.delete_selection_raw();
 
         let lines: Vec<&str> = text.split('\n').collect();
         self.buffer.insert_str(self.cursor_y, self.cursor_x, text);
@@ -143,11 +152,13 @@ impl Editor {
             rope: self.buffer.snapshot(),
             cursor_x: self.cursor_x,
             cursor_y: self.cursor_y,
+            dirty: self.dirty,
         });
 
         self.buffer.restore(state.rope);
         self.cursor_x = state.cursor_x;
         self.cursor_y = state.cursor_y;
+        self.dirty = state.dirty;
         self.search.clear();
         self.selection_anchor = None;
         self.state_msg = "Deshecho".to_string();
@@ -163,11 +174,13 @@ impl Editor {
             rope: self.buffer.snapshot(),
             cursor_x: self.cursor_x,
             cursor_y: self.cursor_y,
+            dirty: self.dirty,
         });
 
         self.buffer.restore(state.rope);
         self.cursor_x = state.cursor_x;
         self.cursor_y = state.cursor_y;
+        self.dirty = state.dirty;
         self.search.clear();
         self.selection_anchor = None;
         self.state_msg = "Rehecho".to_string();
@@ -248,6 +261,11 @@ impl Editor {
                 self.cursor_y = 0;
                 self.offset_row = 0;
                 self.offset_col = 0;
+                self.undo_stack.clear();
+                self.redo_stack.clear();
+                self.search.clear();
+                self.selection_anchor = None;
+                self.replacement.clear();
                 self.dirty = false;
                 self.pending_quit = false;
                 self.state_msg = format!("Archivo '{}' cargado correctamente", path);
@@ -275,6 +293,7 @@ impl Editor {
             }
         }
     }
+    #[cfg(test)]
     pub fn cursor_position(&self) -> (usize, usize) {
         (self.cursor_x, self.cursor_y)
     }
@@ -300,8 +319,8 @@ impl Editor {
     }
 
     pub fn insert_char(&mut self, c: char) {
-        self.delete_selection();
         self.push_undo_snapshot();
+        self.delete_selection_raw();
         self.buffer.insert_char(self.cursor_y, self.cursor_x, c);
         self.cursor_x += 1;
         self.search.clear();
@@ -312,8 +331,8 @@ impl Editor {
     }
 
     pub fn new_line(&mut self) {
-        self.delete_selection();
         self.push_undo_snapshot();
+        self.delete_selection_raw();
 
         let indent = self.buffer.leading_whitespace(self.cursor_y);
         let (new_y, new_x) = self.buffer.split_line(self.cursor_y, self.cursor_x);
@@ -342,6 +361,9 @@ impl Editor {
         if self.delete_selection() {
             return;
         }
+        if self.cursor_x == 0 && self.cursor_y == 0 {
+            return;
+        }
         self.push_undo_snapshot();
         if self.buffer.delete_char(self.cursor_y, self.cursor_x) {
             self.cursor_x -= 1;
@@ -354,11 +376,19 @@ impl Editor {
     }
 
     fn delete_selection(&mut self) -> bool {
+        if self.selection_range().is_none() {
+            return false;
+        }
+        self.push_undo_snapshot();
+        self.delete_selection_raw();
+        true
+    }
+
+    fn delete_selection_raw(&mut self) -> bool {
         let Some((start, end)) = self.selection_range() else {
             return false;
         };
 
-        self.push_undo_snapshot();
         self.buffer.delete_range(start, end);
         self.cursor_y = start.0;
         self.cursor_x = start.1;
@@ -466,14 +496,7 @@ impl Editor {
         Some((target_y, target_x))
     }
 
-    /// Posiciona el cursor a partir de coordenadas de pantalla (click simple de mouse).
-    pub fn click_at(&mut self, screen_col: u16, screen_row: u16) {
-        if let Some((y, x)) = self.resolve_click_position(screen_col, screen_row) {
-            self.cursor_y = y;
-            self.cursor_x = x;
-        }
-        self.clear_selection();
-    }
+
 
     /// Inicia una selección en el punto donde se presionó el botón del mouse.
     pub fn start_selection_at(&mut self, screen_col: u16, screen_row: u16) {
@@ -508,6 +531,11 @@ impl Editor {
 
     pub fn delete_forward_char(&mut self) {
         if self.delete_selection() {
+            return;
+        }
+        let line_len = self.buffer.line_length(self.cursor_y);
+        let last_line = self.buffer.line_count().saturating_sub(1);
+        if self.cursor_x >= line_len && self.cursor_y >= last_line {
             return;
         }
         self.push_undo_snapshot();
@@ -734,6 +762,7 @@ impl Editor {
 
         Some(order_positions(anchor, cursor))
     }
+    #[cfg(test)]
     pub fn line_content(&self, idx: usize) -> String {
         self.buffer.line(idx)
     }
@@ -878,5 +907,123 @@ mod tests {
 
         assert_eq!(editor.buffer.line(0), "ac");
         assert_eq!(editor.cursor_x, 1);
+    }
+
+    #[test]
+    fn open_file_clears_editor_state() {
+        let path = std::env::temp_dir().join(format!(
+            "hyperion_open_state_{}_{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path_str = path.to_str().unwrap();
+
+        let mut editor = Editor::new();
+        editor.insert_char('v');
+        editor.insert_char('i');
+        editor.insert_char('e');
+        editor.insert_char('j');
+        editor.insert_char('o');
+        editor.start_selection_at(0, 1);
+        editor.search("viejo");
+
+        std::fs::write(&path, "nuevo\n").unwrap();
+        editor.open_file(path_str);
+
+        assert_eq!(editor.line_content(0), "nuevo");
+        assert!(!editor.is_dirty());
+        assert!(!editor.search.is_active());
+        assert!(editor.selection_range().is_none());
+
+        editor.undo();
+        assert_eq!(editor.line_content(0), "nuevo");
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn backspace_at_document_start_does_not_mark_dirty() {
+        let mut editor = Editor::new();
+        editor.delete_char();
+        assert!(!editor.is_dirty());
+        assert!(editor.undo_stack.is_empty());
+    }
+
+    #[test]
+    fn undo_after_save_restores_dirty_flag() {
+        let path = std::env::temp_dir().join(format!(
+            "hyperion_dirty_undo_{}_{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path_str = path.to_str().unwrap();
+
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        editor.save_file(path_str);
+        assert!(!editor.is_dirty());
+
+        editor.insert_char('b');
+        assert!(editor.is_dirty());
+
+        editor.undo();
+        assert!(!editor.is_dirty());
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn replacing_selection_is_single_undo_step() {
+        let mut editor = Editor::new();
+        editor.insert_text("hola");
+        editor.select_all();
+        editor.insert_char('x');
+
+        assert_eq!(editor.line_content(0), "x");
+        editor.undo();
+        assert_eq!(editor.line_content(0), "hola");
+    }
+
+    #[test]
+    fn replace_all_with_repeated_query_replaces_non_overlapping_matches() {
+        let mut editor = Editor::new();
+        editor.insert_text("aaaa");
+        editor.search("aa");
+        assert_eq!(editor.search.match_count(), 2);
+
+        editor.set_replacement("b");
+        editor.replace_all_matches();
+
+        assert_eq!(editor.line_content(0), "bb");
+    }
+
+    #[test]
+    fn crlf_file_edits_at_end_of_line_stay_on_same_line() {
+        let path = std::env::temp_dir().join(format!(
+            "hyperion_crlf_editor_{}_{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path_str = path.to_str().unwrap();
+
+        std::fs::write(&path, "abc\r\ndef\r\n").unwrap();
+
+        let mut editor = Editor::new();
+        editor.open_file(path_str);
+        editor.move_to_line_end();
+        editor.insert_char('x');
+        editor.save_file(path_str);
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "abcx\r\ndef\r\n");
+        let _ = std::fs::remove_file(path);
     }
 }

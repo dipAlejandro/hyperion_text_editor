@@ -67,6 +67,7 @@ impl LanguageConfig {
                 "mjs".to_string(),
                 "cjs".to_string(),
                 "ts".to_string(),
+                "tsx".to_string(),
             ],
         }
     }
@@ -367,13 +368,14 @@ fn expand_home_path(path: &Path, home_dir: Option<&Path>) -> Option<PathBuf> {
 
 pub fn parse_hex_color(input: &str) -> Option<Color> {
     let hex = input.strip_prefix('#').unwrap_or(input);
-    if hex.len() != 6 {
+    if !hex.is_ascii() || hex.len() != 6 {
         return None;
     }
 
-    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    let bytes = hex.as_bytes();
+    let r = u8::from_str_radix(std::str::from_utf8(&bytes[0..2]).ok()?, 16).ok()?;
+    let g = u8::from_str_radix(std::str::from_utf8(&bytes[2..4]).ok()?, 16).ok()?;
+    let b = u8::from_str_radix(std::str::from_utf8(&bytes[4..6]).ok()?, 16).ok()?;
 
     Some(Color::Rgb { r, g, b })
 }
@@ -399,6 +401,7 @@ mod tests {
     fn parse_invalid_hex_color() {
         assert_eq!(parse_hex_color("#GG00AA"), None);
         assert_eq!(parse_hex_color("#123"), None);
+        assert_eq!(parse_hex_color("日本語"), None);
     }
 
     #[test]

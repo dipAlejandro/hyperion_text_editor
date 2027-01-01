@@ -163,7 +163,13 @@ fn dispatch_non_interactive_key(editor: &mut Editor, key: &KeyEvent) -> bool {
             KeyCode::Enter => editor.new_line(),
             KeyCode::Backspace => editor.delete_char(),
             KeyCode::Delete => editor.delete_forward_char(),
-            KeyCode::Char(c) => editor.insert_char(c),
+            KeyCode::Char(c)
+                if (!key.modifiers.contains(KeyModifiers::CONTROL)
+                    || key.modifiers.contains(KeyModifiers::ALT))
+                    && !key.modifiers.contains(KeyModifiers::SUPER) =>
+            {
+                editor.insert_char(c)
+            }
             _ => return false,
         }
     }
@@ -248,10 +254,8 @@ fn main() {
                 }
 
                 if keys::is_quit(&key) {
-                    if tabs.current_mut().confirm_quit() {
-                        if try_close_tab(&mut tabs) {
-                            break;
-                        }
+                    if tabs.current_mut().confirm_quit() && try_close_tab(&mut tabs) {
+                        break;
                     }
                     render(&tabs, &mut stdout);
                     continue;
@@ -365,6 +369,17 @@ mod tests {
 
         assert_eq!(editor.line_content(0), "hola");
     }
+
+    #[test]
+    fn ctrl_letter_does_not_insert_text() {
+        let mut editor = Editor::new();
+
+        let handled =
+            dispatch_non_interactive_key(&mut editor, &key(KeyCode::Char('b'), KeyModifiers::CONTROL));
+
+        assert!(!handled);
+        assert_eq!(editor.line_content(0), "");
+    }
     #[test]
     fn shift_arrow_selects_and_ctrl_c_copies_selection() {
         let mut editor = Editor::new();
@@ -422,8 +437,7 @@ mod tests {
 
         assert_eq!(editor.line_content(1), "  y");
     }
-    #[cfg(test)]
-    mod tests {
+    mod tab_tests {
         use crate::tabs::Tabs;
 
         #[test]
@@ -490,7 +504,7 @@ mod tests {
             tabs.current_mut().insert_char('x');
 
             // Click en la pestaña 2 en columna 0 no debe mover el cursor de la pestaña 1
-            tabs.current_mut().click_at(0, 1);
+            tabs.current_mut().start_selection_at(0, 1);
 
             tabs.previous_tab();
             assert_eq!(tabs.current().cursor_position(), (3, 0));
@@ -557,7 +571,7 @@ mod tests {
         editor.insert_text("primera\nsegunda\ntercera");
 
         // Fila de pantalla 1 es la primera fila de contenido (fila 0 es la tab bar).
-        editor.click_at(0, 1);
+        editor.start_selection_at(0, 1);
 
         assert_eq!(editor.cursor_position(), (0, 0));
     }
@@ -567,7 +581,6 @@ mod tests {
         let mut editor = Editor::new();
         editor.update_window_size(80, 24);
         editor.insert_text("primera\nsegunda\ntercera");
-        editor.click_at(0, 1);
 
         editor.start_selection_at(0, 1);
         editor.extend_selection_to(0, 3); // arrastra hasta "tercera"

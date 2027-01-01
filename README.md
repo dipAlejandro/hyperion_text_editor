@@ -15,53 +15,53 @@ https://github.com/dipAlejandro/hyperion_text_editor/releases
 
 Descargá el archivo correspondiente a tu sistema:
 
--   Linux: `hyperion-x86_64-unknown-linux-gnu.tar.gz`
--   macOS Intel: `hyperion-x86_64-apple-darwin.tar.gz`
--   macOS Apple Silicon: `hyperion-aarch64-apple-darwin.tar.gz`
--   Windows: `hyperion-x86_64-pc-windows-msvc.zip`
+-   Linux: `hy-x86_64-unknown-linux-gnu.tar.gz`
+-   macOS Intel: `hy-x86_64-apple-darwin.tar.gz`
+-   macOS Apple Silicon: `hy-aarch64-apple-darwin.tar.gz`
+-   Windows: `hy-x86_64-pc-windows-msvc.zip`
 
 #### Instalación (Linux / macOS)
 
 Extraer el binario:
 
 ``` bash
-tar -xzf hyperion-*.tar.gz
+tar -xzf hy-*.tar.gz
 ```
 
 Mover el ejecutable a un directorio del `PATH`:
 
 ``` bash
-sudo mv hyperion /usr/local/bin/
-sudo chmod +x /usr/local/bin/hyperion
+sudo mv hy /usr/local/bin/
+sudo chmod +x /usr/local/bin/hy
 ```
 
 Verificar instalación:
 
 ``` bash
-hyperion --help
+hy --help
 ```
 
 ------------------------------------------------------------------------
 
 #### Instalación (Windows)
-Extraé el archivo `.zip`. Obtendrás `hyperion.exe`.
+Extraé el archivo `.zip`. Obtendrás `hy.exe`.
 
 ##### Opción A (rápida)
 
 ``` powershell
-.\hyperion.exe --help
+.\hy.exe --help
 ```
 
 ##### Opción B (recomendada)
 
 -   Crear carpeta: `C:\Tools\hyperion`
--   Mover `hyperion.exe`
+-   Mover `hy.exe`
 -   Agregar la carpeta al `PATH`
 
 Verificar:
 
 ``` powershell
-hyperion --help
+hy --help
 ```
 
 ------------------------------------------------------------------------
@@ -230,7 +230,7 @@ javascript = ["js", "mjs", "cjs", "ts", "tsx"]
 | `ui`        | `selection_bg`      | color hex      | azul oscuro                       | Fondo del texto seleccionado                  |
 | `languages` | `rust`              | lista de strings | `["rs"]`                       | Extensiones asociadas a resaltado Rust        |
 | `languages` | `python`            | lista de strings | `["py"]`                       | Extensiones asociadas a resaltado Python      |
-| `languages` | `javascript`        | lista de strings | `["js","mjs","cjs","ts"]`     | Extensiones asociadas a resaltado JavaScript  |
+| `languages` | `javascript`        | lista de strings | `["js","mjs","cjs","ts","tsx"]` | Extensiones asociadas a resaltado JavaScript  |
 
 Los colores se especifican en formato hexadecimal, con o sin `#`:
 
