@@ -402,14 +402,28 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_z_undoes_last_insertion() {
+    fn ctrl_z_undoes_typed_burst_in_one_step() {
         let mut editor = Editor::new();
         dispatch_non_interactive_key(&mut editor, &key(KeyCode::Char('a'), KeyModifiers::NONE));
         dispatch_non_interactive_key(&mut editor, &key(KeyCode::Char('b'), KeyModifiers::NONE));
 
         dispatch_non_interactive_key(&mut editor, &key(KeyCode::Char('z'), KeyModifiers::CONTROL));
 
-        assert_eq!(editor.line_content(0), "a");
+        assert_eq!(editor.line_content(0), "");
+    }
+
+    #[test]
+    fn cursor_movement_starts_a_new_undo_group() {
+        let mut editor = Editor::new();
+        for c in ['a', 'b'] {
+            dispatch_non_interactive_key(&mut editor, &key(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        dispatch_non_interactive_key(&mut editor, &key(KeyCode::Home, KeyModifiers::NONE));
+        dispatch_non_interactive_key(&mut editor, &key(KeyCode::Char('c'), KeyModifiers::NONE));
+
+        assert_eq!(editor.line_content(0), "cab");
+        dispatch_non_interactive_key(&mut editor, &key(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(editor.line_content(0), "ab");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! Contiene la estructura `Editor` que coordina todas las operaciones
 //! del editor incluyendo navegación, edición, búsqueda y renderizado.
 
+use std::collections::VecDeque;
 use std::io::Write;
 
 use crossterm::{cursor, terminal};
@@ -37,8 +38,9 @@ pub struct Editor {
     tab_size: usize,
     language_config: LanguageConfig,
     show_line_numbers: bool,
-    undo_stack: Vec<UndoState>,
+    undo_stack: VecDeque<UndoState>,
     redo_stack: Vec<UndoState>,
+    last_edit_group: Option<EditGroup>,
     dirty: bool,
     pending_quit: bool,
 }
@@ -48,6 +50,18 @@ struct UndoState {
     cursor_x: usize,
     cursor_y: usize,
     dirty: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditKind {
+    Insert,
+    DeleteBackward,
+    DeleteForward,
+}
+
+struct EditGroup {
+    kind: EditKind,
+    end_cursor: (usize, usize),
 }
 
 impl Editor {
@@ -73,8 +87,9 @@ impl Editor {
             show_line_numbers: load_editor_config().show_line_numbers,
             replacement: String::new(),
             selection_anchor: None,
-            undo_stack: Vec::new(),
+            undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
+            last_edit_group: None,
             dirty: false,
             pending_quit: false,
         }
@@ -101,18 +116,46 @@ impl Editor {
             0
         }
     }
+    /// Snapshot de una acción no agrupable (pegar, Enter, reemplazar...).
     fn push_undo_snapshot(&mut self) {
-        self.undo_stack.push(UndoState {
+        self.last_edit_group = None;
+        self.push_snapshot();
+    }
+
+    /// Snapshot para operaciones que se agrupan (teclear o borrar de corrido).
+    /// Se reutiliza el snapshot anterior solo si el cursor no se movió entre medio
+    /// y no hubo un undo (en cuyo caso hay que bifurcar el historial).
+    fn push_coalescible_undo_snapshot(&mut self, kind: EditKind) {
+        let can_merge = self.selection_range().is_none()
+            && self.redo_stack.is_empty()
+            && self.last_edit_group.as_ref().is_some_and(|group| {
+                group.kind == kind && group.end_cursor == (self.cursor_x, self.cursor_y)
+            });
+
+        if !can_merge {
+            self.push_snapshot();
+        }
+    }
+
+    fn push_snapshot(&mut self) {
+        self.undo_stack.push_back(UndoState {
             rope: self.buffer.snapshot(),
             cursor_x: self.cursor_x,
             cursor_y: self.cursor_y,
             dirty: self.dirty,
         });
         if self.undo_stack.len() > Self::MAX_UNDO_HISTORY {
-            self.undo_stack.remove(0);
+            self.undo_stack.pop_front();
         }
         self.redo_stack.clear();
         self.dirty = true
+    }
+
+    fn end_coalescible_edit(&mut self, kind: EditKind) {
+        self.last_edit_group = Some(EditGroup {
+            kind,
+            end_cursor: (self.cursor_x, self.cursor_y),
+        });
     }
     /// Inserta texto crudo (multilínea) sin pasar por la auto-indentación
     /// de `new_line`. Usado para pegado externo (bracketed paste) y clipboard interno.
@@ -143,7 +186,7 @@ impl Editor {
         self.search.clear();
     }
     pub fn undo(&mut self) {
-        let Some(state) = self.undo_stack.pop() else {
+        let Some(state) = self.undo_stack.pop_back() else {
             self.state_msg = "Nada para deshacer".to_string();
             return;
         };
@@ -159,6 +202,7 @@ impl Editor {
         self.cursor_x = state.cursor_x;
         self.cursor_y = state.cursor_y;
         self.dirty = state.dirty;
+        self.last_edit_group = None;
         self.search.clear();
         self.selection_anchor = None;
         self.state_msg = "Deshecho".to_string();
@@ -170,7 +214,7 @@ impl Editor {
             return;
         };
 
-        self.undo_stack.push(UndoState {
+        self.undo_stack.push_back(UndoState {
             rope: self.buffer.snapshot(),
             cursor_x: self.cursor_x,
             cursor_y: self.cursor_y,
@@ -181,6 +225,7 @@ impl Editor {
         self.cursor_x = state.cursor_x;
         self.cursor_y = state.cursor_y;
         self.dirty = state.dirty;
+        self.last_edit_group = None;
         self.search.clear();
         self.selection_anchor = None;
         self.state_msg = "Rehecho".to_string();
@@ -263,6 +308,7 @@ impl Editor {
                 self.offset_col = 0;
                 self.undo_stack.clear();
                 self.redo_stack.clear();
+                self.last_edit_group = None;
                 self.search.clear();
                 self.selection_anchor = None;
                 self.replacement.clear();
@@ -286,6 +332,7 @@ impl Editor {
                 self.filename = Some(path.to_string());
                 self.state_msg = format!("Archivo '{}' guardado correctamente.", path);
                 self.dirty = false;
+                self.last_edit_group = None;
                 self.pending_quit = false;
             }
             Err(e) => {
@@ -319,11 +366,12 @@ impl Editor {
     }
 
     pub fn insert_char(&mut self, c: char) {
-        self.push_undo_snapshot();
+        self.push_coalescible_undo_snapshot(EditKind::Insert);
         self.delete_selection_raw();
         self.buffer.insert_char(self.cursor_y, self.cursor_x, c);
         self.cursor_x += 1;
         self.search.clear();
+        self.end_coalescible_edit(EditKind::Insert);
     }
 
     pub fn reset_pending_quit(&mut self) {
@@ -364,7 +412,7 @@ impl Editor {
         if self.cursor_x == 0 && self.cursor_y == 0 {
             return;
         }
-        self.push_undo_snapshot();
+        self.push_coalescible_undo_snapshot(EditKind::DeleteBackward);
         if self.buffer.delete_char(self.cursor_y, self.cursor_x) {
             self.cursor_x -= 1;
         } else if self.cursor_y > 0 {
@@ -373,6 +421,7 @@ impl Editor {
             self.cursor_x = prev_len;
         }
         self.search.clear();
+        self.end_coalescible_edit(EditKind::DeleteBackward);
     }
 
     fn delete_selection(&mut self) -> bool {
@@ -538,10 +587,11 @@ impl Editor {
         if self.cursor_x >= line_len && self.cursor_y >= last_line {
             return;
         }
-        self.push_undo_snapshot();
+        self.push_coalescible_undo_snapshot(EditKind::DeleteForward);
         self.buffer
             .delete_forward_char(self.cursor_y, self.cursor_x);
         self.search.clear();
+        self.end_coalescible_edit(EditKind::DeleteForward);
     }
 
     pub fn adjust_scroll(&mut self) {
@@ -974,8 +1024,76 @@ mod tests {
 
         editor.undo();
         assert!(!editor.is_dirty());
+        assert_eq!(editor.line_content(0), "a");
 
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn backspace_burst_is_undone_in_one_step() {
+        let mut editor = Editor::new();
+        editor.insert_text("hola");
+        for _ in 0..4 {
+            editor.delete_char();
+        }
+        assert_eq!(editor.line_content(0), "");
+
+        editor.undo();
+        assert_eq!(editor.line_content(0), "hola");
+    }
+
+    #[test]
+    fn save_breaks_undo_coalescing() {
+        let path = std::env::temp_dir().join(format!(
+            "hyperion_undo_save_group_{}_{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path_str = path.to_str().unwrap();
+
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        editor.save_file(path_str);
+        editor.insert_char('b');
+        assert_eq!(editor.line_content(0), "ab");
+
+        editor.undo();
+        assert_eq!(editor.line_content(0), "a");
+        assert!(!editor.is_dirty());
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn typing_after_undo_does_not_merge_with_pre_undo_group() {
+        let mut editor = Editor::new();
+        editor.insert_char('a');
+        editor.insert_char('b');
+        editor.undo();
+        assert_eq!(editor.line_content(0), "");
+
+        editor.insert_char('x');
+        assert_eq!(editor.line_content(0), "x");
+
+        editor.undo();
+        assert_eq!(editor.line_content(0), "");
+    }
+
+    #[test]
+    fn redo_restores_whole_typed_burst() {
+        let mut editor = Editor::new();
+        for c in ['r', 'u', 's', 't'] {
+            editor.insert_char(c);
+        }
+        editor.undo();
+        assert_eq!(editor.line_content(0), "");
+
+        editor.redo();
+        assert_eq!(editor.line_content(0), "rust");
+        assert!(editor.is_dirty());
     }
 
     #[test]
