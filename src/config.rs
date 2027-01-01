@@ -2,6 +2,7 @@ use crossterm::style::Color;
 use serde::Deserialize;
 use std::{
     env, fs,
+    ffi::OsString,
     path::{Path, PathBuf},
 };
 
@@ -67,6 +68,7 @@ impl LanguageConfig {
                 "mjs".to_string(),
                 "cjs".to_string(),
                 "ts".to_string(),
+                "tsx".to_string(),
             ],
         }
     }
@@ -144,165 +146,125 @@ struct RawEditorConfig {
     show_line_numbers: Option<bool>,
 }
 
-pub fn load_syntax_theme() -> SyntaxTheme {
-    let theme = SyntaxTheme::default();
-
-    let Some(path) = find_config_path() else {
-        return theme;
-    };
-
-    load_syntax_theme_from_path(&path).unwrap_or(theme)
+/// Configuración completa de la aplicación cargada en una sola pasada.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppConfig {
+    pub syntax_theme: SyntaxTheme,
+    pub ui_theme: UiTheme,
+    pub editor: EditorConfig,
+    pub languages: LanguageConfig,
 }
 
-fn load_syntax_theme_from_path(path: &Path) -> Option<SyntaxTheme> {
-    let content = fs::read_to_string(path).ok()?;
-    parse_syntax_theme(&content)
+impl AppConfig {
+    /// Busca el archivo de configuración, lo lee y lo parsea una única vez.
+    pub fn load() -> Self {
+        find_config_path()
+            .map(|path| Self::load_from_file(&path))
+            .unwrap_or_default()
+    }
+
+    fn load_from_file(path: &Path) -> Self {
+        fs::read_to_string(path)
+            .ok()
+            .map(|content| Self::from_toml_str(&content))
+            .unwrap_or_default()
+    }
+
+    /// Construye la configuración a partir de un string TOML (testeable sin disco).
+    pub fn from_toml_str(content: &str) -> Self {
+        match toml::from_str::<RawConfig>(content) {
+            Ok(raw) => Self::from_raw(raw),
+            Err(_) => Self::default(),
+        }
+    }
+
+    fn from_raw(raw: RawConfig) -> Self {
+        Self {
+            syntax_theme: build_syntax_theme(raw.syntax),
+            ui_theme: build_ui_theme(raw.ui),
+            editor: build_editor_config(raw.editor),
+            languages: build_language_config(raw.languages),
+        }
+    }
 }
 
-fn parse_syntax_theme(content: &str) -> Option<SyntaxTheme> {
-    let raw: RawConfig = toml::from_str(content).ok()?;
+fn build_syntax_theme(raw: RawSyntaxTheme) -> SyntaxTheme {
     let mut theme = SyntaxTheme::default();
-    let mut parsed_any = false;
 
-    if let Some(color) = raw.syntax.keyword.as_deref().and_then(parse_hex_color) {
+    if let Some(color) = raw.keyword.as_deref().and_then(parse_hex_color) {
         theme.keyword = color;
-        parsed_any = true;
     }
-    if let Some(color) = raw.syntax.string.as_deref().and_then(parse_hex_color) {
+    if let Some(color) = raw.string.as_deref().and_then(parse_hex_color) {
         theme.string = color;
-        parsed_any = true;
     }
-    if let Some(color) = raw.syntax.number.as_deref().and_then(parse_hex_color) {
+    if let Some(color) = raw.number.as_deref().and_then(parse_hex_color) {
         theme.number = color;
-        parsed_any = true;
     }
-    if let Some(color) = raw.syntax.comment.as_deref().and_then(parse_hex_color) {
+    if let Some(color) = raw.comment.as_deref().and_then(parse_hex_color) {
         theme.comment = color;
-        parsed_any = true;
     }
 
-    parsed_any.then_some(theme)
+    theme
 }
 
-pub fn load_ui_theme() -> UiTheme {
-    let theme = UiTheme::default();
-
-    let Some(path) = find_config_path() else {
-        return theme;
-    };
-
-    load_ui_theme_from_path(&path).unwrap_or(theme)
-}
-
-fn load_ui_theme_from_path(path: &Path) -> Option<UiTheme> {
-    let content = fs::read_to_string(path).ok()?;
-    parse_ui_theme(&content)
-}
-
-fn parse_ui_theme(content: &str) -> Option<UiTheme> {
-    let raw: RawConfig = toml::from_str(content).ok()?;
+fn build_ui_theme(raw: RawUiTheme) -> UiTheme {
     let mut theme = UiTheme::default();
-    let mut parsed_any = false;
 
-    if let Some(color) = raw.ui.status_bar_bg.as_deref().and_then(parse_hex_color) {
+    if let Some(color) = raw.status_bar_bg.as_deref().and_then(parse_hex_color) {
         theme.status_bar_bg = color;
-        parsed_any = true;
     }
-    if let Some(color) = raw.ui.status_bar_fg.as_deref().and_then(parse_hex_color) {
+    if let Some(color) = raw.status_bar_fg.as_deref().and_then(parse_hex_color) {
         theme.status_bar_fg = color;
-        parsed_any = true;
     }
-    if let Some(color) = raw.ui.tab_bar_bg.as_deref().and_then(parse_hex_color) {
+    if let Some(color) = raw.tab_bar_bg.as_deref().and_then(parse_hex_color) {
         theme.tab_bar_bg = color;
-        parsed_any = true;
     }
-    if let Some(color) = raw.ui.tab_bar_fg.as_deref().and_then(parse_hex_color) {
+    if let Some(color) = raw.tab_bar_fg.as_deref().and_then(parse_hex_color) {
         theme.tab_bar_fg = color;
-        parsed_any = true;
     }
-    if let Some(color) = raw.ui.selection_bg.as_deref().and_then(parse_hex_color) {
+    if let Some(color) = raw.selection_bg.as_deref().and_then(parse_hex_color) {
         theme.selection_bg = color;
-        parsed_any = true;
     }
 
-    parsed_any.then_some(theme)
-}
-pub fn load_language_config() -> LanguageConfig {
-    let config = LanguageConfig::default();
-
-    let Some(path) = find_config_path() else {
-        return config;
-    };
-
-    load_language_config_from_path(&path).unwrap_or(config)
+    theme
 }
 
-fn load_language_config_from_path(path: &Path) -> Option<LanguageConfig> {
-    let content = fs::read_to_string(path).ok()?;
-    parse_language_config(&content)
-}
-
-fn parse_language_config(content: &str) -> Option<LanguageConfig> {
-    let raw: RawConfig = toml::from_str(content).ok()?;
+fn build_language_config(raw: RawLanguageConfig) -> LanguageConfig {
     let defaults = LanguageConfig::default();
-
-    if raw.languages.rust.is_none()
-        && raw.languages.python.is_none()
-        && raw.languages.javascript.is_none()
-    {
-        return None;
+    LanguageConfig {
+        rust: raw.rust.unwrap_or(defaults.rust),
+        python: raw.python.unwrap_or(defaults.python),
+        javascript: raw.javascript.unwrap_or(defaults.javascript),
     }
-
-    Some(LanguageConfig {
-        rust: raw.languages.rust.unwrap_or(defaults.rust),
-        python: raw.languages.python.unwrap_or(defaults.python),
-        javascript: raw.languages.javascript.unwrap_or(defaults.javascript),
-    })
-}
-pub fn load_editor_config() -> EditorConfig {
-    let config = EditorConfig::default();
-
-    let Some(path) = find_config_path() else {
-        return config;
-    };
-
-    load_editor_config_from_path(&path).unwrap_or(config)
 }
 
-fn load_editor_config_from_path(path: &Path) -> Option<EditorConfig> {
-    let content = fs::read_to_string(path).ok()?;
-    parse_editor_config(&content)
-}
-
-fn parse_editor_config(content: &str) -> Option<EditorConfig> {
-    let raw: RawConfig = toml::from_str(content).ok()?;
+fn build_editor_config(raw: RawEditorConfig) -> EditorConfig {
     let defaults = EditorConfig::default();
-
-    let tab_size = match raw.editor.tab_size {
+    let tab_size = match raw.tab_size {
         Some(0) | None => defaults.tab_size,
         Some(size) => size,
     };
-    let show_line_numbers = raw
-        .editor
-        .show_line_numbers
-        .unwrap_or(defaults.show_line_numbers);
-
-    if raw.editor.tab_size.is_none() && raw.editor.show_line_numbers.is_none() {
-        return None;
-    }
-
-    Some(EditorConfig {
+    EditorConfig {
         tab_size,
-        show_line_numbers,
-    })
+        show_line_numbers: raw.show_line_numbers.unwrap_or(defaults.show_line_numbers),
+    }
 }
 fn find_config_path() -> Option<PathBuf> {
     let current_dir = env::current_dir().ok();
     let env_config = env::var_os("HYPERION_CONFIG").map(PathBuf::from);
     let xdg_config_home = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let home_dir = env::var_os("HOME").map(PathBuf::from);
+    let home_dir = home_dir_from_values(env::var_os("HOME"), env::var_os("USERPROFILE"));
 
     find_config_path_with(current_dir, env_config, xdg_config_home, home_dir)
+}
+
+/// Directorio home del usuario: `HOME` tiene prioridad y `USERPROFILE` es el
+/// fallback habitual en Windows (donde `HOME` suele no estar definida).
+/// Se ignoran valores vacíos para no resolver rutas relativas al cwd.
+fn home_dir_from_values(home: Option<OsString>, userprofile: Option<OsString>) -> Option<PathBuf> {
+    home.filter(|value| !value.is_empty())
+        .or_else(|| userprofile.filter(|value| !value.is_empty()))
+        .map(PathBuf::from)
 }
 
 fn find_config_path_with(
@@ -367,13 +329,14 @@ fn expand_home_path(path: &Path, home_dir: Option<&Path>) -> Option<PathBuf> {
 
 pub fn parse_hex_color(input: &str) -> Option<Color> {
     let hex = input.strip_prefix('#').unwrap_or(input);
-    if hex.len() != 6 {
+    if !hex.is_ascii() || hex.len() != 6 {
         return None;
     }
 
-    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    let bytes = hex.as_bytes();
+    let r = u8::from_str_radix(std::str::from_utf8(&bytes[0..2]).ok()?, 16).ok()?;
+    let g = u8::from_str_radix(std::str::from_utf8(&bytes[2..4]).ok()?, 16).ok()?;
+    let b = u8::from_str_radix(std::str::from_utf8(&bytes[4..6]).ok()?, 16).ok()?;
 
     Some(Color::Rgb { r, g, b })
 }
@@ -399,6 +362,7 @@ mod tests {
     fn parse_invalid_hex_color() {
         assert_eq!(parse_hex_color("#GG00AA"), None);
         assert_eq!(parse_hex_color("#123"), None);
+        assert_eq!(parse_hex_color("日本語"), None);
     }
 
     #[test]
@@ -411,7 +375,7 @@ mod tests {
             comment = "#AABBCC"
         "##;
 
-        let theme = parse_syntax_theme(content).unwrap();
+        let theme = AppConfig::from_toml_str(content).syntax_theme;
 
         assert_eq!(
             theme.keyword,
@@ -455,7 +419,7 @@ mod tests {
             string = "#445566"
         "##;
 
-        let theme = parse_syntax_theme(content).unwrap();
+        let theme = AppConfig::from_toml_str(content).syntax_theme;
 
         assert_eq!(
             theme.keyword,
@@ -506,6 +470,36 @@ mod tests {
     }
 
     #[test]
+    fn home_dir_prefers_non_empty_home_over_userprofile() {
+        let home = home_dir_from_values(
+            Some(OsString::from("/home/dahl")),
+            Some(OsString::from("C:\\Users\\dahl")),
+        );
+        assert_eq!(home, Some(PathBuf::from("/home/dahl")));
+    }
+
+    #[test]
+    fn home_dir_falls_back_to_userprofile_when_home_missing_or_empty() {
+        let from_missing = home_dir_from_values(None, Some(OsString::from("C:\\Users\\dahl")));
+        assert_eq!(from_missing, Some(PathBuf::from("C:\\Users\\dahl")));
+
+        let from_empty = home_dir_from_values(
+            Some(OsString::from("")),
+            Some(OsString::from("C:\\Users\\dahl")),
+        );
+        assert_eq!(from_empty, Some(PathBuf::from("C:\\Users\\dahl")));
+    }
+
+    #[test]
+    fn home_dir_is_none_when_both_empty_or_missing() {
+        assert_eq!(home_dir_from_values(None, None), None);
+        assert_eq!(
+            home_dir_from_values(Some(OsString::new()), Some(OsString::new())),
+            None
+        );
+    }
+
+    #[test]
     fn expand_home_path_for_env_var() {
         let home_dir = PathBuf::from("/tmp/hyperion-home");
         let expanded =
@@ -549,7 +543,7 @@ mod tests {
         )
         .unwrap();
 
-        let theme = load_syntax_theme_from_path(&path).unwrap();
+        let theme = AppConfig::load_from_file(&path).syntax_theme;
 
         assert_eq!(theme.keyword, Color::Rgb { r: 1, g: 2, b: 3 });
         assert_eq!(
@@ -573,20 +567,20 @@ mod tests {
     #[test]
     fn parse_editor_config_tab_size() {
         let content = "[editor]\ntab_size = 2\n";
-        let config = parse_editor_config(content).unwrap();
+        let config = AppConfig::from_toml_str(content).editor;
         assert_eq!(config.tab_size, 2);
     }
 
     #[test]
     fn parse_editor_config_ignores_zero() {
         let content = "[editor]\ntab_size = 0\n";
-        let config = parse_editor_config(content).unwrap();
+        let config = AppConfig::from_toml_str(content).editor;
         assert_eq!(config.tab_size, 4);
     }
     #[test]
     fn parse_editor_config_show_line_numbers() {
         let content = "[editor]\nshow_line_numbers = false\n";
-        let config = parse_editor_config(content).unwrap();
+        let config = AppConfig::from_toml_str(content).editor;
         assert!(!config.show_line_numbers);
         assert_eq!(config.tab_size, 4); // default, no especificado
     }
@@ -599,7 +593,7 @@ mod tests {
             selection_bg = "#123456"
         "##;
 
-        let theme = parse_ui_theme(content).unwrap();
+        let theme = AppConfig::from_toml_str(content).ui_theme;
 
         assert_eq!(
             theme.status_bar_bg,
@@ -627,10 +621,56 @@ mod tests {
             javascript = ["js", "tsx"]
         "##;
 
-        let config = parse_language_config(content).unwrap();
+        let config = AppConfig::from_toml_str(content).languages;
 
         assert_eq!(config.rust, vec!["rs", "rslib"]);
         assert_eq!(config.javascript, vec!["js", "tsx"]);
         assert_eq!(config.python, vec!["py"]); // default, no especificado
+    }
+
+    #[test]
+    fn app_config_parses_all_sections_in_single_pass() {
+        let content = r##"
+            [syntax]
+            keyword = "#112233"
+
+            [ui]
+            selection_bg = "#445566"
+
+            [editor]
+            tab_size = 8
+            show_line_numbers = false
+
+            [languages]
+            python = ["py", "pyw"]
+        "##;
+
+        let config = AppConfig::from_toml_str(content);
+
+        assert_eq!(config.syntax_theme.keyword, Color::Rgb { r: 17, g: 34, b: 51 });
+        assert_eq!(config.syntax_theme.string, Color::Green); // default no pisado
+        assert_eq!(config.ui_theme.selection_bg, Color::Rgb { r: 68, g: 85, b: 102 });
+        assert_eq!(
+            config.editor,
+            EditorConfig {
+                tab_size: 8,
+                show_line_numbers: false
+            }
+        );
+        assert_eq!(config.languages.python, vec!["py", "pyw"]);
+        assert_eq!(config.languages.rust, vec!["rs"]); // default no pisado
+    }
+
+    #[test]
+    fn app_config_empty_or_invalid_toml_returns_defaults() {
+        assert_eq!(AppConfig::from_toml_str(""), AppConfig::default());
+        assert_eq!(
+            AppConfig::from_toml_str("[editor\ntab_size = \"no numero\""),
+            AppConfig::default()
+        );
+        // Un color inválido solo hace fallback de ese color, no del resto de la config.
+        let mixed = AppConfig::from_toml_str("[syntax]\nkeyword = \"nope\"\n[editor]\ntab_size = 2\n");
+        assert_eq!(mixed.syntax_theme.keyword, SyntaxTheme::default().keyword);
+        assert_eq!(mixed.editor.tab_size, 2);
     }
 }

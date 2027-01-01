@@ -6,7 +6,7 @@ use clap::Parser;
 #[derive(Parser, Debug)]
 #[command(name = "hy")]
 #[command(author = "Alejandro Dip")]
-#[command(version = "1.0.0")]
+#[command(version)]
 #[command(about = "Editor de texto minimalista para terminal", long_about = None)]
 pub struct Args {
     /// Archivo a abrir o crear

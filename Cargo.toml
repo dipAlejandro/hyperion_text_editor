@@ -1,6 +1,6 @@
 [package]
 name = "hyperion_text_editor"
-version = "0.1.0"
+version = "1.0.1"
 edition = "2024"
 authors = ["Alejandro Dip <dip.alejandro.damian@gmail.com>"]
 description = "Editor de texto minimalista para terminal"
@@ -20,4 +20,6 @@ ropey = "1.6.1"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 fuzzy-matcher = "0.3"
-ignore = "0.4"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

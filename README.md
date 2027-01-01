@@ -15,53 +15,53 @@ https://github.com/dipAlejandro/hyperion_text_editor/releases
 
 Descargá el archivo correspondiente a tu sistema:
 
--   Linux: `hyperion-x86_64-unknown-linux-gnu.tar.gz`
--   macOS Intel: `hyperion-x86_64-apple-darwin.tar.gz`
--   macOS Apple Silicon: `hyperion-aarch64-apple-darwin.tar.gz`
--   Windows: `hyperion-x86_64-pc-windows-msvc.zip`
+-   Linux: `hy-x86_64-unknown-linux-gnu.tar.gz`
+-   macOS Intel: `hy-x86_64-apple-darwin.tar.gz`
+-   macOS Apple Silicon: `hy-aarch64-apple-darwin.tar.gz`
+-   Windows: `hy-x86_64-pc-windows-msvc.zip`
 
 #### Instalación (Linux / macOS)
 
 Extraer el binario:
 
 ``` bash
-tar -xzf hyperion-*.tar.gz
+tar -xzf hy-*.tar.gz
 ```
 
 Mover el ejecutable a un directorio del `PATH`:
 
 ``` bash
-sudo mv hyperion /usr/local/bin/
-sudo chmod +x /usr/local/bin/hyperion
+sudo mv hy /usr/local/bin/
+sudo chmod +x /usr/local/bin/hy
 ```
 
 Verificar instalación:
 
 ``` bash
-hyperion --help
+hy --help
 ```
 
 ------------------------------------------------------------------------
 
 #### Instalación (Windows)
-Extraé el archivo `.zip`. Obtendrás `hyperion.exe`.
+Extraé el archivo `.zip`. Obtendrás `hy.exe`.
 
 ##### Opción A (rápida)
 
 ``` powershell
-.\hyperion.exe --help
+.\hy.exe --help
 ```
 
 ##### Opción B (recomendada)
 
 -   Crear carpeta: `C:\Tools\hyperion`
--   Mover `hyperion.exe`
+-   Mover `hy.exe`
 -   Agregar la carpeta al `PATH`
 
 Verificar:
 
 ``` powershell
-hyperion --help
+hy --help
 ```
 
 ------------------------------------------------------------------------
@@ -83,13 +83,21 @@ cargo build --release
 ``` bash
 hy archivo.txt
 ```
+
+Sin argumentos (`hy`), abre el editor con un buffer nuevo sin nombre.
+
 ----------------------------------------------------------------------
 
-## 📜 Licencia
+## Tests
 
-MIT
+``` bash
+cargo test
+```
 
-Sin argumentos, abre el editor con un buffer nuevo sin nombre.
+Incluye tests unitarios (sin terminal) y, en sistemas Unix (Linux/macOS), tests
+end-to-end (`tests/pty_e2e.rs`) que ejecutan el binario `hy` real dentro de un
+pseudo-terminal (PTY) para verificar edición, guardado, prompts, picker y
+restauración de la terminal al salir.
 
 ------------------------------------------------------------------------
 
@@ -110,18 +118,27 @@ Sin argumentos, abre el editor con un buffer nuevo sin nombre.
 - `Ctrl+N` - Siguiente resultado
 - `Ctrl+P` - Resultado anterior
 - `Ctrl+R` - Reemplazar coincidencia actual (pide el texto de reemplazo la primera vez)
-- `Ctrl+Shift+R` - Reemplazar todas las coincidencias
+- `Ctrl+Alt+R` - Reemplazar todas las coincidencias (`Ctrl+Shift+R` también funciona en terminales que lo reportan)
 - `Ctrl+G` - Ir a línea
+
+En cualquier prompt (guardar como, buscar, reemplazar, ir a línea) `Esc` o `Ctrl+C`
+cancela la operación sin aplicar cambios ni usar el texto ingresado parcialmente.
 
 ### Edición
 - `Ctrl+Z` - Deshacer
-- `Ctrl+Y` / `Ctrl+Shift+Z` - Rehacer
+- `Ctrl+Y` - Rehacer (`Ctrl+Shift+Z` también funciona en terminales que lo reportan)
 - `Ctrl+A` - Seleccionar todo
 - `Ctrl+X` - Cortar selección
 - `Ctrl+C` - Copiar selección
-- `Ctrl+Shift+C` - Copiar línea completa
+- `Ctrl+Alt+C` - Copiar línea completa (`Ctrl+Shift+C` también funciona en terminales que lo reportan)
+
+> Nota sobre Linux/macOS: en muchas terminales estándar `Ctrl+Shift+letra` envía
+> exactamente los mismos bytes que `Ctrl+letra`, por lo que la terminal no permite
+> distinguirlos. Por eso las acciones anteriores ofrecen atajos con `Ctrl+Alt` (y
+> `Ctrl+Y` para rehacer) que funcionan en cualquier terminal.
 - `Ctrl+V` - Pegar
 - `Tab` - Insertar espacios (cantidad configurable, ver `tab_size`)
+- Los `\t` ya presentes en un archivo se muestran con tabulaciones de `tab_size` celdas y se conservan sin cambios al guardar
 - `Enter` - Nueva línea (con auto-indentación)
 - `Delete` / `Backspace` - Borrar carácter siguiente / anterior (borra la selección si hay una)
 
@@ -139,7 +156,7 @@ Sin argumentos, abre el editor con un buffer nuevo sin nombre.
 
 Al presionar `Ctrl+O` se abre un explorador de directorios con búsqueda difusa (fuzzy):
 
-- Muestra el contenido del directorio actual (dotfiles ocultos), con `..` como primera entrada para subir al padre.
+- Muestra el contenido del directorio actual (incluidos los dotfiles como `.gitignore`), con `..` como primera entrada para subir al padre.
 - Escribí para filtrar por nombre; los caracteres coincidentes se resaltan.
 - `↑` / `↓` - Mover la selección
 - `Enter` - Entrar al directorio seleccionado, o abrir el archivo seleccionado
@@ -183,6 +200,9 @@ a una ruta con `~`, por ejemplo:
 ```bash
 export HYPERION_CONFIG="~/.config/hyperion/config.toml"
 ```
+
+El directorio home (`~` y la opción 5) se resuelve con `HOME` y, si `HOME` no está
+definida o está vacía, con `USERPROFILE` (habitual en Windows).
 
 Todas las secciones son opcionales; lo que no se especifica usa su
 valor por defecto.
@@ -230,7 +250,7 @@ javascript = ["js", "mjs", "cjs", "ts", "tsx"]
 | `ui`        | `selection_bg`      | color hex      | azul oscuro                       | Fondo del texto seleccionado                  |
 | `languages` | `rust`              | lista de strings | `["rs"]`                       | Extensiones asociadas a resaltado Rust        |
 | `languages` | `python`            | lista de strings | `["py"]`                       | Extensiones asociadas a resaltado Python      |
-| `languages` | `javascript`        | lista de strings | `["js","mjs","cjs","ts"]`     | Extensiones asociadas a resaltado JavaScript  |
+| `languages` | `javascript`        | lista de strings | `["js","mjs","cjs","ts","tsx"]` | Extensiones asociadas a resaltado JavaScript  |
 
 Los colores se especifican en formato hexadecimal, con o sin `#`:
 
@@ -243,12 +263,12 @@ keyword = "569CD6"   # también válido
 
 ------------------------------------------------------------------------
 
-## 📜 Licencia
-
-MIT
-
-------------------------------------------------------------------------
-
 ## 🐛 Contribuir
 
 ¿Encontraste un bug o querés proponer un cambio? Mirá la guía en [CONTRIBUTING.md](./CONTRIBUTING.md).
+
+------------------------------------------------------------------------
+
+## 📜 Licencia
+
+MIT

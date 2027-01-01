@@ -1,6 +1,12 @@
 use ropey::Rope;
 use std::fs;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineEnding {
+    Lf,
+    CrLf,
+}
+
 /// Representa el buffer de texto del documento
 ///
 /// Un buffer contiene las líneas del documento y proporciona
@@ -8,6 +14,7 @@ use std::fs;
 pub struct TextBuffer {
     rope: Rope,
     synthetic_trailing_newline: bool,
+    line_ending: LineEnding,
 }
 
 impl TextBuffer {
@@ -15,6 +22,7 @@ impl TextBuffer {
         TextBuffer {
             rope: Rope::new(),
             synthetic_trailing_newline: false,
+            line_ending: LineEnding::Lf,
         }
     }
 
@@ -22,15 +30,26 @@ impl TextBuffer {
     pub fn from_file(path: &str) -> std::io::Result<Self> {
         let mut content = fs::read_to_string(path)?;
 
+        let line_ending = if content.contains("\r\n") {
+            LineEnding::CrLf
+        } else {
+            LineEnding::Lf
+        };
+
         let synthetic_trailing_newline = !content.is_empty() && !content.ends_with('\n');
 
         if content.is_empty() || synthetic_trailing_newline {
             content.push('\n');
         }
 
+        if line_ending == LineEnding::CrLf {
+            content = content.replace("\r\n", "\n");
+        }
+
         Ok(Self {
             rope: Rope::from_str(&content),
             synthetic_trailing_newline,
+            line_ending,
         })
     }
 
@@ -40,6 +59,10 @@ impl TextBuffer {
 
         if self.synthetic_trailing_newline && content.ends_with('\n') {
             content.pop();
+        }
+
+        if self.line_ending == LineEnding::CrLf {
+            content = content.replace('\n', "\r\n");
         }
 
         fs::write(path, content)
@@ -54,14 +77,16 @@ impl TextBuffer {
     /// La linea como String, sin el carácter de salto de línea
     pub fn line(&self, idx: usize) -> String {
         let line = self.rope.line(idx);
-        let s = line.to_string();
+        let mut s = line.to_string();
 
-        // Quitar el \n final si existe
+        // Quitar el fin de línea si existe
         if s.ends_with('\n') {
-            s[..s.len() - 1].to_string()
-        } else {
-            s
+            s.pop();
+            if s.ends_with('\r') {
+                s.pop();
+            }
         }
+        s
     }
 
     pub fn iter_lines(&self) -> impl Iterator<Item = String> + '_ {
@@ -82,14 +107,15 @@ impl TextBuffer {
     /// Longitud de la línea en caracteres, excluyendo el salto de línea
     pub fn line_length(&self, line_idx: usize) -> usize {
         let line = self.rope.line(line_idx);
-        let len = line.len_chars();
+        let mut len = line.len_chars();
 
-        // Si la línea termina con \n, no contarlo en la longitud
         if len > 0 && line.char(len - 1) == '\n' {
-            len - 1
-        } else {
-            len
+            len -= 1;
+            if len > 0 && line.char(len - 1) == '\r' {
+                len -= 1;
+            }
         }
+        len
     }
     /// Inserta un carácter en una posición específica
     ///
@@ -369,6 +395,23 @@ mod tests {
         buffer.save_to_file(path.to_str().unwrap()).unwrap();
 
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc\n");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn test_crlf_round_trip_preserves_line_endings() {
+        let path = temp_file_path("crlf");
+        std::fs::write(&path, "uno\r\ndos\r\n").unwrap();
+
+        let mut buffer = TextBuffer::from_file(path.to_str().unwrap()).unwrap();
+        assert_eq!(buffer.line(0), "uno");
+        assert_eq!(buffer.line(1), "dos");
+        assert_eq!(buffer.line_length(0), 3);
+
+        buffer.insert_str(0, 3, "!");
+        buffer.save_to_file(path.to_str().unwrap()).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "uno!\r\ndos\r\n");
         let _ = std::fs::remove_file(path);
     }
 }

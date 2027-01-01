@@ -122,9 +122,6 @@ impl FilePicker {
         if let Ok(read) = std::fs::read_dir(&self.current_dir) {
             for entry in read.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') {
-                    continue;
-                }
                 match entry.file_type() {
                     Ok(ft) if ft.is_dir() => dirs.push(name),
                     Ok(ft) if ft.is_file() => files.push(name),
@@ -183,7 +180,7 @@ impl FilePicker {
             })
             .collect();
 
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.sort_by_key(|b| std::cmp::Reverse(b.0));
         self.filtered = scored.into_iter().map(|(_, e)| e).collect();
     }
 }

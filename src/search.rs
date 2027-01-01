@@ -90,13 +90,20 @@ impl SearchState {
         self.query = Some(query.to_string());
         let query_len = query.chars().count();
 
-        // Buscar en todas las líneas
+        // Buscar en todas las líneas (coincidencias no solapadas)
         for (line_idx, line) in lines.iter().enumerate() {
-            // Buscar todas las ocurrencias en esta línea usando índices por carácter
-            for (char_col, (byte_idx, _)) in line.char_indices().enumerate() {
+            let mut char_col = 0usize;
+            let mut byte_idx = 0usize;
+            while byte_idx < line.len() {
                 if line[byte_idx..].starts_with(query) {
                     self.matches
                         .push(Match::new(line_idx, char_col, char_col + query_len));
+                    byte_idx += query.len();
+                    char_col += query_len;
+                } else {
+                    let ch = line[byte_idx..].chars().next().unwrap();
+                    byte_idx += ch.len_utf8();
+                    char_col += 1;
                 }
             }
         }
@@ -192,16 +199,14 @@ mod tests {
     }
 
     #[test]
-    fn test_search_utf8_overlapping() {
+    fn test_search_utf8_non_overlapping() {
         let lines = vec!["ááá".to_string()];
         let mut state = SearchState::new();
 
         let count = state.search("áá", &lines);
 
-        assert_eq!(count, 2);
+        assert_eq!(count, 1);
         assert_eq!(state.matches[0].start_col, 0);
         assert_eq!(state.matches[0].end_col, 2);
-        assert_eq!(state.matches[1].start_col, 1);
-        assert_eq!(state.matches[1].end_col, 3);
     }
 }
